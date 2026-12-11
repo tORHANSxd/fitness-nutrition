@@ -256,6 +256,42 @@ describe("foodAuditEngine", () => {
     expect(catalogReport.duplicateGroups.length).toBe(1);
     expect(catalogReport.duplicateGroups[0].canonicalKey).toBe("鸡蛋");
     expect(catalogReport.duplicateGroups[0].recommendedKeepId).toBe("cn-egg-whole-raw");
+
+    const stirFryAndArchivedReport = auditFoodCatalog([
+      ...GLOBAL_CORE_FOODS,
+      makeFood({
+        id: "u-stirfry-cabbage",
+        name: "炒包菜",
+        category: "蔬菜",
+        kcalPer100g: 47.6,
+        proteinPer100g: 1.8,
+        carbsPer100g: 4.7,
+        fatPer100g: 2.4,
+        weightBasis: "cooked",
+      }),
+      makeFood({
+        id: "u-raw-cabbage",
+        name: "包菜（生）（USDA）",
+        category: "蔬菜",
+        kcalPer100g: 25,
+        proteinPer100g: 1.28,
+        carbsPer100g: 3.3,
+        fatPer100g: 0.1,
+        weightBasis: "raw",
+      }),
+      makeFood({
+        id: "u-archived-cabbage",
+        name: "包菜（水煮沥水，无盐）（USDA）",
+        category: "蔬菜",
+        kcalPer100g: 23,
+        proteinPer100g: 1.27,
+        carbsPer100g: 3.61,
+        fatPer100g: 0.06,
+        weightBasis: "cooked",
+        archivedAt: "2026-12-11T03:55:00.000Z",
+      }),
+    ]);
+    expect(stirFryAndArchivedReport.duplicateGroups.length).toBe(0);
   });
 
   it("accounts for +2*fiber in high-fiber foods and evaluates form macros cleanly", () => {

@@ -162,7 +162,7 @@ export function normalizeCanonicalFoodKey(name: string): string {
   cleaned = cleaned
     .replace(/[（(][^）)]*(usda|参考|副本|标签|未强化|去壳|去皮|含皮|无盐|全蛋|去骨|沥水|干热烹调|常规|干|生\/干|生|熟)[^）)]*[）)]/gi, "")
     .replace(/(水煮蛋|煮鸡蛋|蒸蛋|荷包蛋|茶叶蛋)/g, "鸡蛋")
-    .replace(/(去皮去骨|去皮|去壳|鲜切|水煮|清蒸|炒|炖|卤|盐水|解冻鲜|长粒|普通中国|普通|纯|原味|新鲜|大西洋养殖)/g, "")
+    .replace(/(去皮去骨|去皮|去壳|鲜切|水煮|清蒸|炖|卤|盐水|解冻鲜|长粒|普通中国|普通|纯|原味|新鲜|大西洋养殖)/g, "")
     .replace(/[\s\[\]［］()（）·,，、:：\-—]/g, "");
 
   const synonymReplacements: Array<[RegExp, string]> = [
@@ -787,6 +787,7 @@ export function auditFoodCatalog(
   if (checkDuplicates) {
     const groups = new Map<string, CatalogFoodItem[]>();
     for (const food of foods) {
+      if (food.archivedAt) continue;
       const key = normalizeCanonicalFoodKey(food.name);
       const list = groups.get(key) ?? [];
       list.push(food);
@@ -795,9 +796,8 @@ export function auditFoodCatalog(
 
     for (const [canonicalKey, groupItems] of groups.entries()) {
       const userItems = groupItems.filter((item) => item.source !== "public");
-      const activeUserItems = userItems.filter((item) => !item.archivedAt);
-      // 只有当个人库内部存在 >=2 条同源/近义条目（含至少 1 条未归档）时，才生成个人库重复合并组
-      if (userItems.length < 2 || activeUserItems.length === 0) continue;
+      // 只有当个人库内部存在 >=2 条未归档的同源/近义活跃条目时，才生成个人库重复合并组
+      if (userItems.length < 2) continue;
 
       const sorted = [...groupItems].sort((a, b) => scoreKeepPriority(b) - scoreKeepPriority(a));
       const recommendedKeepId = sorted[0].id;

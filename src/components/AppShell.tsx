@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, CalendarCog, CheckCircle2, CloudOff, Flame, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { Activity, CalendarCog, CheckCircle2, CloudOff, Flame, LogOut, Monitor, Moon, Sun, UtensilsCrossed } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
@@ -11,6 +11,7 @@ import type { ThemePreference } from "@/lib/preferences";
 
 const NAV_ITEMS = [
   { href: "/today", label: "今日执行", shortLabel: "Today", icon: Flame },
+  { href: "/foods", label: "食物库", shortLabel: "Foods", icon: UtensilsCrossed },
   { href: "/body", label: "体测与校准", shortLabel: "Body", icon: Activity },
   { href: "/tools", label: "排期与工具", shortLabel: "Tools", icon: CalendarCog },
 ] as const;
@@ -154,7 +155,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <nav
         aria-label="底部导航"
-        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-line bg-surface/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-line bg-surface/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur lg:hidden"
       >
         {NAV_ITEMS.map((item) => {
           const active = pathname.startsWith(item.href);

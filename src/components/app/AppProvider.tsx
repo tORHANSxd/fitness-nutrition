@@ -2,13 +2,25 @@
 
 import type { User } from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { applyCalibrationStep } from "@/domain/calibration";
+import { auditFoodCatalog, type AuditSuggestedFix, type CatalogAuditReport } from "@/domain/foodAuditEngine";
+import { GLOBAL_CORE_FOODS, type CatalogFoodItem, type FoodWeightBasis } from "@/domain/globalFoods";
 import { createDefaultDailyMealRecord, type DailyMealRecord } from "@/domain/meals";
 import type { MetabolismProfile } from "@/domain/metabolism";
 import { useZonedToday } from "@/hooks/useZonedToday";
 import { deleteBodyLog, loadBodyLogs, mergeLatestBodyMetrics, saveBodyLog, type BodyLog } from "@/lib/bodyLogs";
 import { createDefaultEngineState, loadEngineState, saveEngineState, type EngineStateV1 } from "@/lib/engineStorage";
+import {
+  createUserFood,
+  loadDismissedAuditIds,
+  loadFoodOverrides,
+  loadUserFoods,
+  mergeUserFoodDuplicate,
+  saveDismissedAuditIds,
+  updateUserFood,
+  type CreateUserFoodInput,
+} from "@/lib/foodStorage";
 import { isLocalPreviewUser } from "@/lib/localUser";
 import { preferenceCookieValues, preferencesFromRow, type AppPreferences } from "@/lib/preferences";
 import { loadProfilePreferences, saveProfilePreferences } from "@/lib/preferencesStorage";
@@ -24,12 +36,25 @@ interface AppContextValue {
   syncState: SyncState;
   engineState: EngineStateV1;
   bodyLogs: BodyLog[];
+  globalFoods: CatalogFoodItem[];
+  userFoods: CatalogFoodItem[];
+  foodOverrides: CatalogFoodItem[];
+  foodAuditReport: CatalogAuditReport;
+  dismissedAuditIds: string[];
+  activeFoodIssueCount: number;
   updateProfile: (updater: (prev: MetabolismProfile) => MetabolismProfile) => Promise<void>;
   upsertDailyRecord: (date: string, updater: (prev: DailyMealRecord) => DailyMealRecord) => Promise<void>;
   recordMorningWeight: (input: { date: string; weightKg: number; bodyFatPct?: number | null }) => Promise<void>;
   deleteBodyEntry: (logDate: string) => Promise<void>;
   applyCalibration: (deltaKcal: number) => Promise<void>;
   refreshTargetsFromWeight: () => Promise<void>;
+  addUserFood: (input: CreateUserFoodInput) => Promise<CatalogFoodItem>;
+  applyFoodAuditFix: (foodId: string, fix: AuditSuggestedFix) => Promise<void>;
+  batchApplyAutoFixes: () => Promise<number>;
+  markFoodWeightBasis: (foodId: string, weightBasis: FoodWeightBasis) => Promise<void>;
+  keepFoodAsIs: (foodId: string) => void;
+  resetKeepAsIs: () => void;
+  mergeDuplicateFood: (sourceFoodId: string, targetFoodId: string) => Promise<void>;
   updatePreferences: (preferences: AppPreferences) => Promise<boolean>;
   signOut: () => Promise<void>;
 }
@@ -63,14 +88,27 @@ export function AppProvider({
   const [syncState, setSyncState] = useState<SyncState>(isLocalMode ? "local" : "loading");
   const [engineState, setEngineState] = useState<EngineStateV1>(() => createDefaultEngineState());
   const [bodyLogs, setBodyLogs] = useState<BodyLog[]>([]);
+  const [userFoods, setUserFoods] = useState<CatalogFoodItem[]>([]);
+  const [foodOverrides, setFoodOverrides] = useState<CatalogFoodItem[]>([]);
+  const [dismissedAuditIds, setDismissedAuditIds] = useState<string[]>([]);
   const today = useZonedToday(preferences.timeZone);
+
+  useEffect(() => {
+    setDismissedAuditIds(loadDismissedAuditIds(user.id));
+  }, [user.id]);
 
   useEffect(() => {
     let cancelled = false;
     setSyncState(isLocalPreviewUser(user) ? "local" : "loading");
 
-    Promise.allSettled([loadEngineState(user), loadBodyLogs(user), loadProfilePreferences(user)]).then(
-      async ([engineResult, logsResult, prefsResult]) => {
+    Promise.allSettled([
+      loadEngineState(user),
+      loadBodyLogs(user),
+      loadProfilePreferences(user),
+      loadUserFoods(user),
+      loadFoodOverrides(user),
+    ]).then(
+      async ([engineResult, logsResult, prefsResult, foodsResult, overridesResult]) => {
         if (cancelled) return;
         let hasError = false;
 
@@ -84,6 +122,14 @@ export function AppProvider({
           setBodyLogs(logsResult.value);
         } else {
           hasError = true;
+        }
+
+        if (foodsResult.status === "fulfilled") {
+          setUserFoods(foodsResult.value);
+        }
+
+        if (overridesResult.status === "fulfilled") {
+          setFoodOverrides(overridesResult.value);
         }
 
         if (prefsResult.status === "fulfilled") {
@@ -228,6 +274,142 @@ export function AppProvider({
     await updateProfile((prev) => mergeLatestBodyMetrics(prev, bodyLogs));
   }, [bodyLogs, updateProfile]);
 
+  const foodAuditReport = useMemo(
+    () => auditFoodCatalog([...GLOBAL_CORE_FOODS, ...userFoods, ...foodOverrides], { checkDuplicates: true }),
+    [foodOverrides, userFoods],
+  );
+
+  const dismissedSet = useMemo(() => new Set(dismissedAuditIds), [dismissedAuditIds]);
+
+  const activeFoodIssueCount = useMemo(
+    () =>
+      foodAuditReport.results.filter(
+        (item) => item.source !== "public" && item.verdict !== "PASS" && !dismissedSet.has(item.foodId),
+      ).length,
+    [dismissedSet, foodAuditReport.results],
+  );
+
+  const findMutableFood = useCallback(
+    (foodId: string): CatalogFoodItem | undefined =>
+      userFoods.find((item) => item.id === foodId) ?? foodOverrides.find((item) => item.id === foodId),
+    [foodOverrides, userFoods],
+  );
+
+  const replaceMutableFood = useCallback((updated: CatalogFoodItem) => {
+    if (updated.source === "override") {
+      setFoodOverrides((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    } else {
+      setUserFoods((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+    }
+  }, []);
+
+  const addUserFood = useCallback(
+    async (input: CreateUserFoodInput): Promise<CatalogFoodItem> => {
+      if (!isLocalPreviewUser(user)) setSyncState("loading");
+      try {
+        const created = await createUserFood(user, input);
+        setUserFoods((prev) => [created, ...prev]);
+        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+        return created;
+      } catch (error) {
+        setSyncState("error");
+        throw error;
+      }
+    },
+    [user],
+  );
+
+  const applyFoodAuditFix = useCallback(
+    async (foodId: string, fix: AuditSuggestedFix) => {
+      const target = findMutableFood(foodId);
+      if (!target) return;
+      if (!isLocalPreviewUser(user)) setSyncState("loading");
+      try {
+        const updated = await updateUserFood(user, target, {
+          ...(fix.kcalPer100g !== undefined ? { kcalPer100g: fix.kcalPer100g } : {}),
+          ...(fix.proteinPer100g !== undefined ? { proteinPer100g: fix.proteinPer100g } : {}),
+          ...(fix.carbsPer100g !== undefined ? { carbsPer100g: fix.carbsPer100g } : {}),
+          ...(fix.fatPer100g !== undefined ? { fatPer100g: fix.fatPer100g } : {}),
+          ...(fix.weightBasis !== undefined ? { weightBasis: fix.weightBasis } : {}),
+        });
+        replaceMutableFood(updated);
+        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+      } catch (error) {
+        setSyncState("error");
+        throw error;
+      }
+    },
+    [findMutableFood, replaceMutableFood, user],
+  );
+
+  const batchApplyAutoFixes = useCallback(async (): Promise<number> => {
+    const candidates = foodAuditReport.results.filter(
+      (item) =>
+        item.source !== "public" &&
+        item.verdict === "AUTO_FIX" &&
+        item.suggestedFix != null &&
+        !dismissedSet.has(item.foodId),
+    );
+    if (candidates.length === 0) return 0;
+
+    let applied = 0;
+    for (const candidate of candidates) {
+      if (!candidate.suggestedFix) continue;
+      await applyFoodAuditFix(candidate.foodId, candidate.suggestedFix);
+      applied += 1;
+    }
+    return applied;
+  }, [applyFoodAuditFix, dismissedSet, foodAuditReport.results]);
+
+  const markFoodWeightBasis = useCallback(
+    async (foodId: string, weightBasis: FoodWeightBasis) => {
+      const target = findMutableFood(foodId);
+      if (!target) return;
+      if (!isLocalPreviewUser(user)) setSyncState("loading");
+      try {
+        const updated = await updateUserFood(user, target, { weightBasis });
+        replaceMutableFood(updated);
+        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+      } catch (error) {
+        setSyncState("error");
+        throw error;
+      }
+    },
+    [findMutableFood, replaceMutableFood, user],
+  );
+
+  const keepFoodAsIs = useCallback(
+    (foodId: string) => {
+      setDismissedAuditIds((prev) => {
+        if (prev.includes(foodId)) return prev;
+        const next = [...prev, foodId];
+        saveDismissedAuditIds(user.id, next);
+        return next;
+      });
+    },
+    [user.id],
+  );
+
+  const resetKeepAsIs = useCallback(() => {
+    setDismissedAuditIds([]);
+    saveDismissedAuditIds(user.id, []);
+  }, [user.id]);
+
+  const mergeDuplicateFood = useCallback(
+    async (sourceFoodId: string, targetFoodId: string) => {
+      if (!isLocalPreviewUser(user)) setSyncState("loading");
+      try {
+        await mergeUserFoodDuplicate(user, sourceFoodId, targetFoodId);
+        setUserFoods((prev) => prev.filter((item) => item.id !== sourceFoodId));
+        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+      } catch (error) {
+        setSyncState("error");
+        throw error;
+      }
+    },
+    [user],
+  );
+
   const updatePreferences = useCallback(
     async (nextPreferences: AppPreferences): Promise<boolean> => {
       const previous = preferences;
@@ -286,12 +468,25 @@ export function AppProvider({
         syncState,
         engineState,
         bodyLogs,
+        globalFoods: GLOBAL_CORE_FOODS,
+        userFoods,
+        foodOverrides,
+        foodAuditReport,
+        dismissedAuditIds,
+        activeFoodIssueCount,
         updateProfile,
         upsertDailyRecord,
         recordMorningWeight,
         deleteBodyEntry,
         applyCalibration,
         refreshTargetsFromWeight,
+        addUserFood,
+        applyFoodAuditFix,
+        batchApplyAutoFixes,
+        markFoodWeightBasis,
+        keepFoodAsIs,
+        resetKeepAsIs,
+        mergeDuplicateFood,
         updatePreferences,
         signOut,
       }}

@@ -13,11 +13,13 @@ import {
   Plus,
   RefreshCw,
   Scale,
+  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { FoodAuditDrawer } from "@/components/FoodAuditDrawer";
 import { MealPrepDrawer } from "@/components/MealPrepDrawer";
 import { useApp } from "@/components/app/AppProvider";
 import { evaluateCalibration } from "@/domain/calibration";
@@ -82,6 +84,7 @@ function MacroProgressRow({
 
 export function TodayWorkspace() {
   const {
+    activeFoodIssueCount,
     bodyLogs,
     engineState,
     recordMorningWeight,
@@ -92,6 +95,7 @@ export function TodayWorkspace() {
 
   const [selectedDate, setSelectedDate] = useState(today);
   const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
+  const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
 
   const latestLoggedWeight = useMemo(() => {
     const sorted = [...bodyLogs].sort((a, b) => b.logDate.localeCompare(a.logDate));
@@ -343,6 +347,20 @@ export function TodayWorkspace() {
             >
               <Scale size={14} className="text-carbs" />
               <span>备餐均分器</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setAuditDrawerOpen(true)}
+              className="btn-secondary text-xs"
+            >
+              <ShieldCheck size={14} className={activeFoodIssueCount > 0 ? "text-protein" : "text-fat"} />
+              <span>食物库体检</span>
+              {activeFoodIssueCount > 0 && (
+                <span className="rounded-full bg-protein px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                  {activeFoodIssueCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -791,6 +809,7 @@ export function TodayWorkspace() {
       </section>
 
       <MealPrepDrawer open={prepDrawerOpen} onClose={() => setPrepDrawerOpen(false)} />
+      <FoodAuditDrawer open={auditDrawerOpen} onClose={() => setAuditDrawerOpen(false)} />
     </div>
   );
 }

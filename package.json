@@ -12,6 +12,8 @@
     "db:verify-history": "node scripts/database/verify-migration-history.mjs",
     "db:verify-migrations": "node scripts/database/verify-migration-history.mjs",
     "db:audit": "tsx scripts/database/audit-storage.ts",
+    "backup:foods": "tsx scripts/database/backup-foods.ts",
+    "audit:foods": "tsx scripts/database/audit-foods.ts",
     "db:start": "npx supabase start",
     "db:reset": "npx supabase db reset",
     "db:lint": "npx supabase db lint --local --level warning",

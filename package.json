@@ -13,6 +13,8 @@
     "db:verify-migrations": "node scripts/database/verify-migration-history.mjs",
     "db:audit": "tsx scripts/database/audit-storage.ts",
     "backup:foods": "tsx scripts/database/backup-foods.ts",
+    "backup:all": "tsx scripts/database/backup-all.ts",
+    "db:verify-parity": "tsx scripts/database/verify-migration-parity.ts",
     "audit:foods": "tsx scripts/database/audit-foods.ts",
     "db:start": "npx supabase start",
     "db:reset": "npx supabase db reset",
@@ -28,7 +30,8 @@
     "next": "16.3.2",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
-    "recharts": "2.15.0"
+    "recharts": "2.15.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",

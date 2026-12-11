@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Plus, Search, ShieldAlert, UtensilsCrossed } from "lucide-react";
+import { Archive, CheckCircle2, Plus, Search, ShieldAlert, UtensilsCrossed } from "lucide-react";
 import { useMemo, useState } from "react";
 import { FoodAuditDrawer } from "@/components/FoodAuditDrawer";
 import { GbFoodForm } from "@/components/GbFoodForm";
@@ -20,6 +20,7 @@ export function FoodsWorkspace() {
   const {
     activeFoodIssueCount,
     addUserFood,
+    archiveUserFood,
     foodAuditReport,
     foodOverrides,
     globalFoods,
@@ -262,6 +263,17 @@ export function FoodsWorkspace() {
                       <Plus size={12} />
                       <span>记入今日</span>
                     </button>
+                    {food.source !== "public" && (
+                      <button
+                        type="button"
+                        aria-label={`归档 ${food.name}`}
+                        onClick={() => void archiveUserFood(food.id)}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg border border-line bg-surface px-2 text-xs text-muted hover:text-guardrail"
+                      >
+                        <Archive size={12} />
+                        <span>归档</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );

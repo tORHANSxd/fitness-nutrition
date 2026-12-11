@@ -1,7 +1,7 @@
 "use client";
 
-import { CalendarDays, Check, Footprints, RotateCcw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CalendarDays, Check, Download, Footprints, RotateCcw, ShieldCheck, Upload } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { MealPrepCalculator } from "@/components/MealPrepCalculator";
 import { useApp } from "@/components/app/AppProvider";
 import {
@@ -12,9 +12,12 @@ import {
 } from "@/domain/metabolism";
 
 export function ToolsCycleWorkspace() {
-  const { engineState, today, updateProfile } = useApp();
+  const { engineState, exportBackupJson, importBackupJson, today, updateProfile } = useApp();
   const profile = engineState.profile;
   const targets = useMemo(() => calculateDailyTargets(profile, today), [profile, today]);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupStatus, setBackupStatus] = useState<string>("");
+  const [backupError, setBackupError] = useState<string>("");
 
   // ACSM calculator interactive state
   const [calcWeight, setCalcWeight] = useState(String(profile.weightKg));
@@ -60,6 +63,39 @@ export function ToolsCycleWorkspace() {
       },
     }));
     setAppliedHint(targetDay === "training" ? "已应用到训练日爬坡" : "已应用到休息日爬坡");
+  }
+
+  async function handleExportBackup() {
+    setBackupError("");
+    setBackupStatus("");
+    try {
+      const json = await exportBackupJson();
+      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `fitness-nutrition-backup-${today}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setBackupStatus("已导出带 SHA-256 校验和的全量备份文件。");
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : "导出备份失败");
+    }
+  }
+
+  async function handleImportBackup(file: File | undefined) {
+    if (!file) return;
+    setBackupError("");
+    setBackupStatus("");
+    try {
+      const text = await file.text();
+      const summary = await importBackupJson(text);
+      setBackupStatus(
+        `SHA-256 校验通过，已安全恢复 ${summary.restoredDailyLogs} 天打卡、${summary.restoredBodyMetrics} 条体测与 ${summary.restoredFoods} 项自定义食物。`,
+      );
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : "备份恢复失败");
+    }
   }
 
   return (
@@ -348,6 +384,45 @@ export function ToolsCycleWorkspace() {
       <div className="lg:col-span-6">
         <MealPrepCalculator />
       </div>
+
+      {/* 4. Signed JSON Backup & Safe Restore */}
+      <section className="bento-card flex flex-col justify-between gap-3 lg:col-span-12 sm:flex-row sm:items-center">
+        <div className="flex items-start gap-2.5">
+          <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-panel text-fat">
+            <ShieldCheck size={18} />
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-ink">数据安全备份与校验恢复（Schema v2.0.0 · SHA-256）</h2>
+            <p className="text-xs text-muted">
+              一键导出 5 域全量 JSON 快照；恢复时强制校验 SHA-256 摘要并执行 Zod 边界清洗，拦截篡改或越界数据。
+            </p>
+            {backupStatus && <p className="mt-1 text-xs font-semibold text-fat">{backupStatus}</p>}
+            {backupError && <p className="mt-1 text-xs font-semibold text-guardrail">{backupError}</p>}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              void handleImportBackup(file);
+            }}
+          />
+          <button type="button" onClick={() => void handleExportBackup()} className="btn-secondary text-xs">
+            <Download size={14} />
+            <span>导出签名备份</span>
+          </button>
+          <button type="button" onClick={() => fileInputRef.current?.click()} className="btn-primary text-xs">
+            <Upload size={14} />
+            <span>校验并恢复</span>
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

@@ -1,6 +1,5 @@
 "use client";
 
-import type { User } from "@supabase/supabase-js";
 import {
   createDefaultDailyMealRecord,
   getCategoryGramBounds,
@@ -9,8 +8,6 @@ import {
   type MealFoodItem,
 } from "@/domain/meals";
 import { DEFAULT_METABOLISM_PROFILE, normalizeMetabolismProfile, type MetabolismProfile } from "@/domain/metabolism";
-import { isLocalPreviewUser } from "@/lib/localUser";
-import { getSupabaseClient } from "@/lib/supabase";
 
 export interface EngineStateV1 {
   version: 1;
@@ -19,10 +16,6 @@ export interface EngineStateV1 {
 }
 
 const MAX_STORED_DAYS = 90;
-
-function localKey(userId: string): string {
-  return `fn-engine-state-v1:${userId}`;
-}
 
 export function createDefaultEngineState(): EngineStateV1 {
   return {
@@ -124,88 +117,4 @@ export function normalizeEngineState(raw: unknown): EngineStateV1 {
     profile: normalizeMetabolismProfile(source.profile),
     dailyRecords: normalizeDailyRecords(source.dailyRecords),
   };
-}
-
-function readLocalEngineState(userId: string): EngineStateV1 | null {
-  try {
-    const raw = window.localStorage.getItem(localKey(userId));
-    if (!raw) return null;
-    return normalizeEngineState(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-function writeLocalEngineState(userId: string, state: EngineStateV1): void {
-  try {
-    window.localStorage.setItem(localKey(userId), JSON.stringify(state));
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
-export async function loadEngineState(user: User): Promise<EngineStateV1> {
-  const localCached = readLocalEngineState(user.id);
-  if (isLocalPreviewUser(user)) {
-    return localCached ?? createDefaultEngineState();
-  }
-
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return localCached ?? createDefaultEngineState();
-  }
-
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("preferences")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (error) {
-    throw error;
-  }
-
-  const prefs = (data?.preferences ?? {}) as Record<string, unknown>;
-  const remoteState = prefs.metabolismEngineV1 ? normalizeEngineState(prefs.metabolismEngineV1) : (localCached ?? createDefaultEngineState());
-  writeLocalEngineState(user.id, remoteState);
-  return remoteState;
-}
-
-export async function saveEngineState(state: EngineStateV1, user: User): Promise<EngineStateV1> {
-  const normalized = normalizeEngineState(state);
-  writeLocalEngineState(user.id, normalized);
-
-  if (isLocalPreviewUser(user)) {
-    return normalized;
-  }
-
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return normalized;
-  }
-
-  const { data: existing, error: readError } = await supabase
-    .from("profiles")
-    .select("preferences")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (readError) {
-    throw readError;
-  }
-
-  const nextPreferences = {
-    ...((existing?.preferences as Record<string, unknown>) ?? {}),
-    metabolismEngineV1: normalized,
-  };
-
-  const { error: upsertError } = await supabase
-    .from("profiles")
-    .upsert({ id: user.id, preferences: nextPreferences }, { onConflict: "id" });
-
-  if (upsertError) {
-    throw upsertError;
-  }
-
-  return normalized;
 }

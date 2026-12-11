@@ -10,6 +10,7 @@ import {
   Dumbbell,
   Flame,
   Footprints,
+  History,
   Lock,
   LockOpen,
   Minus,
@@ -21,6 +22,7 @@ import {
   Trash2,
   Undo2,
   Wand2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -103,6 +105,7 @@ export function TodayWorkspace() {
   } = useApp();
 
   const [selectedDate, setSelectedDate] = useState(today);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
   const [pickerMealId, setPickerMealId] = useState<string | null>(null);
@@ -344,6 +347,24 @@ export function TodayWorkspace() {
     return null;
   }, [engineState.dailyRecords, selectedDate]);
 
+  const recordedHistory = useMemo(() => {
+    return Object.values(engineState.dailyRecords)
+      .filter((rec) => rec.meals.some((m) => m.items.length > 0) || rec.customItems.length > 0)
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .map((rec) => {
+        const cycle = resolveCycleDayType(profile.cycle, rec.date);
+        const resolvedType: DayType = rec.dayTypeOverride ?? cycle.dayType;
+        const itemCount =
+          rec.meals.reduce((sum, section) => sum + section.items.length, 0) + rec.customItems.length;
+        return {
+          date: rec.date,
+          dayType: resolvedType,
+          itemCount,
+          intake: summarizeDailyIntake(rec),
+        };
+      });
+  }, [engineState.dailyRecords, profile.cycle]);
+
   function copyLatestDayMeals() {
     if (!latestNonEmptyRecord) return;
     setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
@@ -438,6 +459,27 @@ export function TodayWorkspace() {
                 <ChevronRight size={16} />
               </button>
             </div>
+
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
+                  setSelectedDate(e.target.value);
+                }
+              }}
+              aria-label="选择日期"
+              className="rounded-xl border border-line bg-panel/60 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-ink focus:outline-none"
+            />
+
+            <button
+              type="button"
+              onClick={() => setHistoryDrawerOpen(true)}
+              className="btn-secondary text-xs tabular-nums"
+            >
+              <History size={14} className="text-carbs" />
+              <span>历史记录 ({recordedHistory.length}天)</span>
+            </button>
 
             <span className="rounded-lg border border-line bg-panel/70 px-2.5 py-1.5 text-xs font-medium tabular-nums text-muted">
               8天循环 · 第 {cycleInfo.dayNumber}/8 天
@@ -1064,6 +1106,90 @@ export function TodayWorkspace() {
 
       <MealPrepDrawer open={prepDrawerOpen} onClose={() => setPrepDrawerOpen(false)} />
       <FoodAuditDrawer open={auditDrawerOpen} onClose={() => setAuditDrawerOpen(false)} />
+      {historyDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-end bg-black/50 backdrop-blur-xs sm:items-stretch"
+          role="dialog"
+          aria-modal="true"
+          aria-label="历史饮食记录"
+        >
+          <div className="flex h-[90dvh] w-full flex-col rounded-t-2xl border-t border-line bg-surface shadow-2xl sm:h-full sm:w-[480px] sm:rounded-none sm:rounded-l-2xl sm:border-l sm:border-t-0">
+            <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-wider text-muted">Diet Log History</p>
+                <h2 className="mt-0.5 text-lg font-bold text-ink">历史饮食记录</h2>
+                <p className="mt-0.5 text-xs text-muted tabular-nums">
+                  共 {recordedHistory.length} 天已记录 · 点击任意日期立即跳转查看与编辑
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryDrawerOpen(false)}
+                aria-label="关闭历史饮食记录"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-panel text-ink hover:bg-raised"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {recordedHistory.length === 0 ? (
+                <div className="flex h-48 items-center justify-center rounded-xl border border-dashed border-line text-xs text-muted">
+                  暂无历史饮食记录
+                </div>
+              ) : (
+                recordedHistory.map((entry) => {
+                  const isActive = entry.date === selectedDate;
+                  return (
+                    <button
+                      key={entry.date}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDate(entry.date);
+                        setHistoryDrawerOpen(false);
+                      }}
+                      className={`w-full rounded-xl border p-3 text-left transition-colors ${
+                        isActive
+                          ? "border-ink bg-panel shadow-sm"
+                          : "border-line bg-panel/40 hover:bg-panel/80"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold tabular-nums text-ink">{entry.date}</span>
+                          {entry.date === today && (
+                            <span className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-surface">
+                              今天
+                            </span>
+                          )}
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              entry.dayType === "training"
+                                ? "bg-protein/15 text-protein"
+                                : "bg-fat/15 text-fat"
+                            }`}
+                          >
+                            {entry.dayType === "training" ? "训练日" : "休息日"}
+                          </span>
+                        </div>
+                        <span className="text-sm font-extrabold tabular-nums text-ink">
+                          {entry.intake.kcal} kcal
+                        </span>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between text-xs tabular-nums text-muted">
+                        <span>{entry.itemCount} 项食物</span>
+                        <span>
+                          P {entry.intake.proteinG}g · C {entry.intake.carbsG}g · F {entry.intake.fatG}g
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       <FoodPickerModal
         open={activePickerMeal != null}
         mealName={activePickerMeal?.name ?? "餐次"}

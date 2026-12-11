@@ -47,6 +47,7 @@ export function BodyCalibrationWorkspace() {
 
   const [range, setRange] = useState<14 | 30 | 90 | "all">(30);
   const [showEma, setShowEma] = useState(false);
+  const [showAllBodyLogs, setShowAllBodyLogs] = useState(false);
 
   // Quick body log inputs
   const [logDate, setLogDate] = useState(today);
@@ -341,7 +342,7 @@ export function BodyCalibrationWorkspace() {
 
         {bodyLogs.length > 0 && (
           <div className="divide-y divide-line rounded-xl border border-line bg-panel/40">
-            {bodyLogs.slice(0, 8).map((item) => (
+            {(showAllBodyLogs ? bodyLogs : bodyLogs.slice(0, 8)).map((item) => (
               <div key={item.logDate} className="flex items-center justify-between px-3 py-2 text-xs tabular-nums">
                 <div className="flex items-center gap-3">
                   <span className="font-medium text-muted">{item.logDate}</span>
@@ -362,6 +363,15 @@ export function BodyCalibrationWorkspace() {
                 </button>
               </div>
             ))}
+            {bodyLogs.length > 8 && (
+              <button
+                type="button"
+                onClick={() => setShowAllBodyLogs((prev) => !prev)}
+                className="w-full px-3 py-2 text-center text-xs font-semibold text-muted hover:bg-panel/70 hover:text-ink"
+              >
+                {showAllBodyLogs ? "收起记录" : `展开全部 ${bodyLogs.length} 条记录`}
+              </button>
+            )}
           </div>
         )}
       </section>

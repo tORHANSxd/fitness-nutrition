@@ -5,7 +5,10 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "NutriTrain · 科学减脂与代谢执行舱",
-  description: "三模型 RMR、ACSM 净消耗、14天动态校准与极简餐卡打卡",
+  description: "三模型 RMR、ACSM 净消耗、14天动态校准与自由生重配餐",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
 };
 
 export const viewport: Viewport = {

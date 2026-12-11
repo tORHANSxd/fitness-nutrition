@@ -160,9 +160,6 @@ button:not(:disabled):active {
   flex: none;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  color: rgb(var(--color-accent-ink));
-  background: rgb(var(--color-accent));
 }
 
 .auth-stage {

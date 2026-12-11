@@ -1,4 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="10" fill="#11130F"/>
-  <path d="M10 33h10l5-15 11 30 7-21 5 6h6" fill="none" stroke="#C7F36B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="nutritrain-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131D33" />
+      <stop offset="100%" stop-color="#0B1120" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#nutritrain-bg)" stroke="#26334D" stroke-width="2" />
+  <path d="M 15.9 18.5 A 21 21 0 0 1 48.1 18.5" stroke="#22D3EE" stroke-width="4.5" stroke-linecap="round" />
+  <path d="M 51.7 24.8 A 21 21 0 0 1 35.6 52.7" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round" />
+  <path d="M 28.4 52.7 A 21 21 0 0 1 12.3 24.8" stroke="#34D399" stroke-width="4.5" stroke-linecap="round" />
+  <path d="M 25 40.5 V 23.5 L 39 40.5 V 23.5" stroke="#F8FAFC" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

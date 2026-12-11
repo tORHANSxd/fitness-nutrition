@@ -1,9 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { refreshSupabaseSession } from "@/lib/supabase/proxy";
 
 const publicRoutes = ["/login", "/auth/callback"];
 
 export async function proxy(request: NextRequest) {
+  if (!isSupabaseConfigured()) {
+    if (request.nextUrl.pathname === "/login") {
+      const destination = request.nextUrl.clone();
+      destination.pathname = "/today";
+      destination.search = "";
+      return NextResponse.redirect(destination);
+    }
+    return NextResponse.next({ request });
+  }
+
   const { authenticated, response } = await refreshSupabaseSession(request);
   const { pathname, search } = request.nextUrl;
   const isPublic = publicRoutes.some((route) => pathname === route || pathname.startsWith(`${route}/`));

@@ -4,8 +4,8 @@ import { preferenceCookieNames, preferencesFromCookies, type PreferenceCookieNam
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "NutriTrain · 训练与营养计划器",
-  description: "NutriTrain 训练、体测与营养计划工作台"
+  title: "NutriTrain · 科学减脂与代谢执行舱",
+  description: "三模型 RMR、ACSM 净消耗、14天动态校准与极简餐卡打卡",
 };
 
 export const viewport: Viewport = {
@@ -13,15 +13,15 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#eff1ea" },
-    { media: "(prefers-color-scheme: dark)", color: "#0d100c" }
-  ]
+    { media: "(prefers-color-scheme: light)", color: "#f6f7f9" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b0f15" },
+  ],
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const cookieStore = await cookies();
   const cookieValues = Object.fromEntries(
-    Object.values(preferenceCookieNames).map((name) => [name, cookieStore.get(name)?.value])
+    Object.values(preferenceCookieNames).map((name) => [name, cookieStore.get(name)?.value]),
   ) as Partial<Record<PreferenceCookieName, string>>;
   const preferences = preferencesFromCookies(cookieValues);
 

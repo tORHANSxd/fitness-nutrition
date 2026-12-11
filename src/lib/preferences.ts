@@ -1,5 +1,6 @@
 import { DEFAULT_LOCALE, DEFAULT_TIME_ZONE, resolveTimeZone } from "@/lib/dateTime";
-import type { HeatmapPalette } from "@/lib/types";
+
+export type HeatmapPalette = "red-positive" | "green-positive";
 
 export type AppLocale = "zh-CN" | "en";
 export type TimeZoneMode = "auto" | "fixed";

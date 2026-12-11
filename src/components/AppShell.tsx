@@ -1,190 +1,178 @@
 "use client";
-import {
-  BarChart3,
-  CalendarDays,
-  ClipboardList,
-  Library,
-  LogOut,
-  MoreHorizontal,
-  RefreshCw,
-  Settings2,
-  Target,
-  Utensils,
-} from "lucide-react";
+
+import { Activity, CalendarCog, CheckCircle2, CloudOff, Flame, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { BrandMark } from "@/components/BrandMark";
-import { TutorialButton, TutorialProvider } from "@/components/Tutorial";
-import { FoodShortcutsProvider } from "@/components/FoodShortcuts";
 import { useApp } from "@/components/app/AppProvider";
-import { useZonedToday } from "@/hooks/useZonedToday";
 import { formatDateKey } from "@/lib/dateTime";
+import type { ThemePreference } from "@/lib/preferences";
 
-const navigation = [
-  { href: "/today", label: "今日饮食", icon: Utensils },
-  { href: "/records", label: "每日记录", icon: ClipboardList },
-  { href: "/progress", label: "趋势", icon: BarChart3 },
-  { href: "/resources", label: "食物库", icon: Library },
-  { href: "/more", label: "更多", icon: MoreHorizontal },
-];
-const secondary = [
-  { href: "/goals", label: "饮食目标", icon: Target },
-  { href: "/calendar", label: "日历", icon: CalendarDays },
-  { href: "/settings", label: "偏好设置", icon: Settings2 },
-];
-function isCurrentPath(pathname: string, href: string) {
+const NAV_ITEMS = [
+  { href: "/today", label: "今日执行", shortLabel: "Today", icon: Flame },
+  { href: "/body", label: "体测与校准", shortLabel: "Body", icon: Activity },
+  { href: "/tools", label: "排期与工具", shortLabel: "Tools", icon: CalendarCog },
+] as const;
+
+const THEME_CYCLE: ThemePreference[] = ["system", "light", "dark"];
+
+function ThemeButton({
+  theme,
+  onToggle,
+  compact = false,
+}: {
+  theme: ThemePreference;
+  onToggle: () => void;
+  compact?: boolean;
+}) {
+  const Icon = theme === "dark" ? Moon : theme === "light" ? Sun : Monitor;
+  const label = theme === "dark" ? "深色" : theme === "light" ? "浅色" : "跟随系统";
+
   return (
-    pathname === href ||
-    (href === "/records" && pathname === "/training") ||
-    (href === "/progress" && ["/heatmap", "/overview"].includes(pathname))
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-label={`切换主题，当前：${label}`}
+      className={
+        compact
+          ? "inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-ink hover:bg-panel"
+          : "flex w-full items-center justify-between rounded-xl border border-line bg-panel/60 px-3 py-2 text-xs font-medium text-ink hover:bg-panel"
+      }
+    >
+      <span className="inline-flex items-center gap-2">
+        <Icon size={15} />
+        {!compact && <span>外观：{label}</span>}
+      </span>
+      {!compact && <span className="text-[11px] text-muted">切换</span>}
+    </button>
   );
 }
+
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { loadingFoods, preferences, refreshFoods, signOut, syncState, user } =
-    useApp();
-  const today = useZonedToday(preferences.timeZone);
-  const activeItem =
-    [...navigation, ...secondary].find((item) =>
-      isCurrentPath(pathname, item.href),
-    ) ?? navigation[0];
-  const syncLabel =
-    syncState === "error"
-      ? "暂未同步，请稍后重试"
-      : syncState === "schema-required"
-        ? "部分服务暂不可用"
+  const { isLocalMode, preferences, signOut, syncState, today, updatePreferences, user } = useApp();
+
+  const activeItem = NAV_ITEMS.find((item) => pathname.startsWith(item.href)) ?? NAV_ITEMS[0];
+
+  function cycleTheme() {
+    const currentIndex = THEME_CYCLE.indexOf(preferences.theme);
+    const nextTheme = THEME_CYCLE[(currentIndex + 1) % THEME_CYCLE.length];
+    void updatePreferences({ ...preferences, theme: nextTheme });
+  }
+
+  const syncBadge =
+    syncState === "local"
+      ? { label: "本地离线预览", icon: CloudOff, tone: "text-muted" }
+      : syncState === "error"
+        ? { label: "同步异常", icon: CloudOff, tone: "text-guardrail" }
         : syncState === "loading"
-          ? "同步中…"
-          : "数据已连接";
+          ? { label: "同步中…", icon: Activity, tone: "text-carbs" }
+          : { label: "云端已同步", icon: CheckCircle2, tone: "text-fat" };
+
   return (
-    <TutorialProvider user={user} ready={!loadingFoods}>
-    <FoodShortcutsProvider key={user.id} userId={user.id}>
-      <div className="app-frame min-h-dvh lg:pl-[224px]">
-        <a className="skip-link" href="#main-content">
-          跳到主要内容
-        </a>
-        <aside className="app-sidebar fixed inset-y-0 left-0 z-30 hidden w-[224px] flex-col px-4 py-7 lg:flex">
-          <Link
-            className="flex items-center gap-3 px-3 pb-8"
-            href="/today"
-            aria-label="NutriTrain 今日饮食"
-          >
-            <BrandMark size={34} />
-            <span className="text-lg font-semibold tracking-tight">
-              NutriTrain
-            </span>
-          </Link>
-          <nav className="flex flex-col gap-1.5" aria-label="主导航">
-            {navigation.map((item) => (
+    <div className="min-h-dvh bg-ground text-ink lg:pl-[228px]">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-[228px] flex-col border-r border-line bg-surface px-4 py-6 lg:flex">
+        <Link href="/today" className="flex items-center gap-2.5 px-2 pb-6">
+          <BrandMark size={32} />
+          <div className="min-w-0">
+            <p className="text-sm font-bold tracking-tight text-ink">NutriTrain</p>
+            <p className="text-[11px] text-muted">科学减脂执行舱</p>
+          </div>
+        </Link>
+
+        <nav className="flex flex-col gap-1.5" aria-label="主导航">
+          {NAV_ITEMS.map((item) => {
+            const active = pathname.startsWith(item.href);
+            return (
               <Link
                 key={item.href}
-                className={`app-nav-item ${isCurrentPath(pathname, item.href) ? "is-active" : ""}`}
                 href={item.href}
-                aria-current={
-                  isCurrentPath(pathname, item.href) ? "page" : undefined
-                }
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors ${
+                  active
+                    ? "bg-ink text-surface"
+                    : "text-muted hover:bg-panel hover:text-ink"
+                }`}
               >
-                <item.icon size={19} />
+                <item.icon size={17} />
                 <span>{item.label}</span>
               </Link>
-            ))}
-          </nav>
-          <nav
-            className="mt-7 space-y-1 border-t border-line pt-5"
-            aria-label="其他功能"
-          >
-            {secondary.map((item) => (
-              <Link
-                key={item.href}
-                className={`app-nav-item ${pathname === item.href ? "is-active" : ""}`}
-                href={item.href}
-                aria-current={pathname === item.href ? "page" : undefined}
-              >
-                <item.icon size={18} />
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-          <div className="mt-auto border-t border-line pt-4">
-            <TutorialButton />
-            <p className="truncate px-3 text-xs text-muted">{user.email}</p>
-            <p className="px-3 py-2 text-xs text-muted" role="status">
-              {syncLabel}
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto space-y-2.5 border-t border-line pt-4">
+          <ThemeButton theme={preferences.theme} onToggle={cycleTheme} />
+
+          <div className="rounded-xl border border-line bg-panel/50 px-3 py-2.5 text-xs">
+            <div className={`flex items-center gap-1.5 font-medium ${syncBadge.tone}`}>
+              <syncBadge.icon size={13} />
+              <span>{syncBadge.label}</span>
+            </div>
+            <p className="mt-1 truncate text-[11px] text-muted">
+              {isLocalMode ? "LocalStorage 模式" : user.email}
             </p>
-            <button
-              className="app-utility-button"
-              type="button"
-              onClick={() => void refreshFoods()}
-              disabled={loadingFoods}
-            >
-              <RefreshCw
-                size={16}
-                className={loadingFoods ? "animate-spin" : ""}
-              />
-              刷新食物库
-            </button>
-            <button
-              className="app-utility-button"
-              type="button"
-              onClick={signOut}
-            >
-              <LogOut size={16} />
-              退出登录
-            </button>
           </div>
-        </aside>
-        <header className="flex min-h-16 items-center justify-between border-b border-line bg-surface px-4 lg:hidden">
-          <Link
-            className="flex items-center gap-2.5 font-semibold"
-            href="/today"
-          >
-            <BrandMark size={28} />
-            {activeItem.label}
-          </Link>
-          <div className="flex items-center gap-1">
-          <TutorialButton compact />
-          <Link className="icon-button" href="/settings" aria-label="偏好设置">
-            <Settings2 size={19} />
-          </Link>
+
+          {!isLocalMode && (
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-muted hover:bg-panel hover:text-ink"
+            >
+              <LogOut size={14} />
+              <span>退出登录</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-line bg-surface/90 px-4 backdrop-blur lg:hidden">
+        <Link href="/today" className="flex items-center gap-2.5">
+          <BrandMark size={26} />
+          <span className="text-sm font-bold text-ink">{activeItem.label}</span>
+        </Link>
+        <div className="flex items-center gap-2">
+          <span className={`text-[11px] font-medium ${syncBadge.tone}`}>{syncBadge.label}</span>
+          <ThemeButton theme={preferences.theme} onToggle={cycleTheme} compact />
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-[1280px] px-4 py-5 pb-24 lg:px-8 lg:py-7 lg:pb-10">
+        <header className="mb-5 hidden items-end justify-between border-b border-line pb-4 lg:flex">
+          <div>
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted">{activeItem.shortLabel}</p>
+            <h1 className="mt-0.5 text-2xl font-bold tracking-tight text-ink">{activeItem.label}</h1>
           </div>
+          <span className="tabular-nums text-sm font-medium text-muted">
+            {formatDateKey(today, "zh-CN", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}
+          </span>
         </header>
-        <main
-          id="main-content"
-          className="mx-auto w-full max-w-[1440px] px-4 py-5 pb-28 md:px-7 lg:px-10 lg:py-8 lg:pb-10"
-        >
-          <header className="page-masthead mb-6 hidden items-center justify-between gap-6 lg:flex">
-            <h1 className="text-[28px] text-ink">{activeItem.label}</h1>
-            <span className="text-sm text-muted">
-              {formatDateKey(today, preferences.locale, {
-                month: "long",
-                day: "numeric",
-                weekday: "long",
-              })}
-            </span>
-          </header>
-          {children}
-        </main>
-        <nav
-          className="mobile-dock fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface/95 pb-[max(0.4rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur lg:hidden"
-          aria-label="移动主导航"
-        >
-          {navigation.map((item) => (
+        {children}
+      </main>
+
+      <nav
+        aria-label="底部导航"
+        className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-line bg-surface/95 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur lg:hidden"
+      >
+        {NAV_ITEMS.map((item) => {
+          const active = pathname.startsWith(item.href);
+          return (
             <Link
               key={item.href}
-              className={`mobile-nav-item ${isCurrentPath(pathname, item.href) ? "is-active" : ""}`}
               href={item.href}
-              aria-current={
-                isCurrentPath(pathname, item.href) ? "page" : undefined
-              }
+              aria-current={active ? "page" : undefined}
+              className={`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl mx-1.5 text-[11px] font-semibold transition-colors ${
+                active ? "bg-panel text-ink" : "text-muted"
+              }`}
             >
-              <item.icon size={20} />
-              <span>{item.label}</span>
+              <item.icon size={18} />
+              <span>{item.shortLabel}</span>
             </Link>
-          ))}
-        </nav>
-      </div>
-    </FoodShortcutsProvider>
-    </TutorialProvider>
+          );
+        })}
+      </nav>
+    </div>
   );
 }

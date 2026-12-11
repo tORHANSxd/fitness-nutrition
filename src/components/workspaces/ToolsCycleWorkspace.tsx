@@ -3,6 +3,7 @@
 import { CalendarDays, Check, Download, Footprints, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { MealPrepCalculator } from "@/components/MealPrepCalculator";
+import { NumericInput } from "@/components/NumericInput";
 import { useApp } from "@/components/app/AppProvider";
 import {
   DEFAULT_CYCLE_PATTERN,
@@ -172,17 +173,17 @@ export function ToolsCycleWorkspace() {
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
                 <span className="text-[11px] text-muted">抗阻有效组数</span>
-                <input
-                  type="number"
-                  min="0"
-                  max="40"
+                <NumericInput
+                  ariaLabel="抗阻有效组数"
+                  min={0}
+                  max={100}
+                  decimals={0}
                   value={profile.cycle.trainingDay.resistanceSets}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) {
+                  onCommit={(v) => {
+                    if (v != null) {
                       void updateProfile((p) => ({
                         ...p,
-                        cycle: { ...p.cycle, trainingDay: { ...p.cycle.trainingDay, resistanceSets: v } },
+                        cycle: { ...p.cycle, trainingDay: { ...p.cycle.trainingDay, resistanceSets: Math.round(v) } },
                       }));
                     }
                   }}
@@ -191,16 +192,17 @@ export function ToolsCycleWorkspace() {
               </label>
               <label className="block">
                 <span className="text-[11px] text-muted">爬坡分钟</span>
-                <input
-                  type="number"
-                  min="0"
+                <NumericInput
+                  ariaLabel="训练日爬坡分钟"
+                  min={0}
+                  max={300}
+                  decimals={0}
                   value={profile.cycle.trainingDay.cardioMinutes}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) {
+                  onCommit={(v) => {
+                    if (v != null) {
                       void updateProfile((p) => ({
                         ...p,
-                        cycle: { ...p.cycle, trainingDay: { ...p.cycle.trainingDay, cardioMinutes: v } },
+                        cycle: { ...p.cycle, trainingDay: { ...p.cycle.trainingDay, cardioMinutes: Math.round(v) } },
                       }));
                     }
                   }}
@@ -215,13 +217,14 @@ export function ToolsCycleWorkspace() {
             <div className="grid grid-cols-3 gap-2">
               <label className="block">
                 <span className="text-[11px] text-muted">坡度 %</span>
-                <input
-                  type="number"
-                  step="0.5"
+                <NumericInput
+                  ariaLabel="休息日坡度 %"
+                  min={0}
+                  max={45}
+                  decimals={1}
                   value={profile.cycle.restDay.inclinePct}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) {
+                  onCommit={(v) => {
+                    if (v != null) {
                       void updateProfile((p) => ({
                         ...p,
                         cycle: { ...p.cycle, restDay: { ...p.cycle.restDay, inclinePct: v } },
@@ -233,13 +236,14 @@ export function ToolsCycleWorkspace() {
               </label>
               <label className="block">
                 <span className="text-[11px] text-muted">速度 km/h</span>
-                <input
-                  type="number"
-                  step="0.1"
+                <NumericInput
+                  ariaLabel="休息日速度 km/h"
+                  min={0}
+                  max={25}
+                  decimals={1}
                   value={profile.cycle.restDay.speedKmh}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) {
+                  onCommit={(v) => {
+                    if (v != null) {
                       void updateProfile((p) => ({
                         ...p,
                         cycle: { ...p.cycle, restDay: { ...p.cycle.restDay, speedKmh: v } },
@@ -251,15 +255,17 @@ export function ToolsCycleWorkspace() {
               </label>
               <label className="block">
                 <span className="text-[11px] text-muted">时长 min</span>
-                <input
-                  type="number"
+                <NumericInput
+                  ariaLabel="休息日爬坡时长 min"
+                  min={0}
+                  max={300}
+                  decimals={0}
                   value={profile.cycle.restDay.cardioMinutes}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v) && v >= 0) {
+                  onCommit={(v) => {
+                    if (v != null) {
                       void updateProfile((p) => ({
                         ...p,
-                        cycle: { ...p.cycle, restDay: { ...p.cycle.restDay, cardioMinutes: v } },
+                        cycle: { ...p.cycle, restDay: { ...p.cycle.restDay, cardioMinutes: Math.round(v) } },
                       }));
                     }
                   }}

@@ -21,6 +21,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { NumericInput } from "@/components/NumericInput";
 import { useApp } from "@/components/app/AppProvider";
 import { calculateWeightTrend, evaluateCalibration } from "@/domain/calibration";
 import {
@@ -409,38 +410,42 @@ export function BodyCalibrationWorkspace() {
           </label>
           <label className="block">
             <span className="metric-label mb-1 block">身高 (cm)</span>
-            <input
-              type="number"
+            <NumericInput
+              ariaLabel="身高 (cm)"
               value={profile.heightCm}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 100) void updateProfile((p) => ({ ...p, heightCm: v }));
+              min={100}
+              max={250}
+              decimals={1}
+              onCommit={(v) => {
+                if (v != null) void updateProfile((p) => ({ ...p, heightCm: v }));
               }}
               className="field tabular-nums"
             />
           </label>
           <label className="block">
             <span className="metric-label mb-1 block">当前体重 (kg)</span>
-            <input
-              type="number"
-              step="0.1"
+            <NumericInput
+              ariaLabel="当前体重 (kg)"
               value={profile.weightKg}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 30) void updateProfile((p) => ({ ...p, weightKg: v }));
+              min={25}
+              max={300}
+              decimals={1}
+              onCommit={(v) => {
+                if (v != null) void updateProfile((p) => ({ ...p, weightKg: v }));
               }}
               className="field tabular-nums"
             />
           </label>
           <label className="block">
             <span className="metric-label mb-1 block">InBody 体脂 (%)</span>
-            <input
-              type="number"
-              step="0.1"
+            <NumericInput
+              ariaLabel="InBody 体脂 (%)"
               value={profile.bodyFatPct}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 3 && v <= 60) {
+              min={3}
+              max={65}
+              decimals={1}
+              onCommit={(v) => {
+                if (v != null) {
                   void updateProfile((p) => ({ ...p, bodyFatPct: v, lastBodyFatUpdatedAt: today }));
                 }
               }}

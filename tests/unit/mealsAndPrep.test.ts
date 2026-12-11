@@ -157,4 +157,19 @@ describe("free-form daily meals, gram solver, and meal-prep splitter", () => {
     const oilItem = createMealFoodItem(oil, 10);
     expect(canToggleRawCooked(oilItem, oil.cookedRawRatio)).toBe(false);
   });
+
+  it("recovers exact cooked weights like 300g across 2-decimal raw storage and creates UUID ids", () => {
+    const brownRice = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-brown-rice-raw")!; // ratio 2.25
+    const riceItem = createMealFoodItem(brownRice, 60);
+    expect(riceItem.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+
+    const storedRaw = fromDisplayWeightGrams(300, "raw", "cooked", 2.25);
+    expect(storedRaw).toBe(133.33);
+    expect(toDisplayWeightGrams(storedRaw, "raw", "cooked", 2.25)).toBe(300);
+
+    for (const ratio of [2.3, 2.25, 1.8, 0.72, 0.68, 0.75, 0.8, 2.8]) {
+      const stored = fromDisplayWeightGrams(300, "raw", "cooked", ratio);
+      expect(toDisplayWeightGrams(stored, "raw", "cooked", ratio)).toBe(300);
+    }
+  });
 });

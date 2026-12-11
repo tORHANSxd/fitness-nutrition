@@ -135,6 +135,25 @@ export function getCategoryGramBounds(category: string): { minGrams: number; max
   }
 }
 
+export function generateClientUuid(): string {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.randomUUID === "function") {
+    return cryptoObj.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (cryptoObj && typeof cryptoObj.getRandomValues === "function") {
+    cryptoObj.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < 16; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export function createMealFoodItem(food: CatalogFoodItem, grams?: number): MealFoodItem {
   const initialGrams =
     grams != null && Number.isFinite(grams) && grams >= 0
@@ -142,7 +161,7 @@ export function createMealFoodItem(food: CatalogFoodItem, grams?: number): MealF
       : getDefaultGramsForCategory(food.category);
 
   return {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    id: generateClientUuid(),
     foodId: food.id,
     name: food.name,
     category: food.category,
@@ -151,7 +170,7 @@ export function createMealFoodItem(food: CatalogFoodItem, grams?: number): MealF
       food.cookedRawRatio != null && Number.isFinite(food.cookedRawRatio) && food.cookedRawRatio > 0
         ? food.cookedRawRatio
         : null,
-    grams: Math.round(initialGrams * 10) / 10,
+    grams: Math.round(initialGrams * 100) / 100,
     locked: false,
     minGrams: null,
     maxGrams: null,
@@ -164,6 +183,10 @@ export function createMealFoodItem(food: CatalogFoodItem, grams?: number): MealF
 
 function roundWeight1(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function roundWeight2(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 function estimateKitchenCookedRawRatio(
@@ -230,7 +253,7 @@ export function toDisplayWeightGrams(
 ): number {
   const safeGrams = Number.isFinite(storedGrams) ? Math.max(0, storedGrams) : 0;
   if (!Number.isFinite(cookedRawRatio) || cookedRawRatio <= 0) {
-    return roundWeight1(safeGrams);
+    return roundWeight2(safeGrams);
   }
   if (nativeBasis === "raw" && displayBasis === "cooked") {
     return roundWeight1(safeGrams * cookedRawRatio);
@@ -238,7 +261,7 @@ export function toDisplayWeightGrams(
   if ((nativeBasis === "cooked" || nativeBasis === "ready_to_eat") && displayBasis === "raw") {
     return roundWeight1(safeGrams / cookedRawRatio);
   }
-  return roundWeight1(safeGrams);
+  return roundWeight2(safeGrams);
 }
 
 export function fromDisplayWeightGrams(
@@ -249,15 +272,15 @@ export function fromDisplayWeightGrams(
 ): number {
   const safeGrams = Number.isFinite(displayGrams) ? Math.max(0, displayGrams) : 0;
   if (!Number.isFinite(cookedRawRatio) || cookedRawRatio <= 0) {
-    return roundWeight1(safeGrams);
+    return roundWeight2(safeGrams);
   }
   if (nativeBasis === "raw" && displayBasis === "cooked") {
-    return roundWeight1(safeGrams / cookedRawRatio);
+    return roundWeight2(safeGrams / cookedRawRatio);
   }
   if ((nativeBasis === "cooked" || nativeBasis === "ready_to_eat") && displayBasis === "raw") {
-    return roundWeight1(safeGrams * cookedRawRatio);
+    return roundWeight2(safeGrams * cookedRawRatio);
   }
-  return roundWeight1(safeGrams);
+  return roundWeight2(safeGrams);
 }
 
 export function applyMealModifiers(base: MacroTotals, modifier: Partial<MealModifier>): MacroTotals {

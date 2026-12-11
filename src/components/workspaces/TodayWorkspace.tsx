@@ -33,6 +33,7 @@ import { DateRecordPickerModal } from "@/components/DateRecordPickerModal";
 import { FoodAuditDrawer } from "@/components/FoodAuditDrawer";
 import { FoodPickerModal } from "@/components/FoodPickerModal";
 import { MealPrepDrawer } from "@/components/MealPrepDrawer";
+import { NumericInput } from "@/components/NumericInput";
 import { useApp } from "@/components/app/AppProvider";
 import { evaluateCalibration } from "@/domain/calibration";
 import { WEIGHT_BASIS_LABELS, type CatalogFoodItem, type FoodWeightBasis } from "@/domain/globalFoods";
@@ -45,6 +46,7 @@ import {
   createDefaultMealSections,
   createMealFoodItem,
   fromDisplayWeightGrams,
+  generateClientUuid,
   resolveCookedRawRatio,
   solveMealGrams,
   summarizeDailyIntake,
@@ -289,7 +291,7 @@ export function TodayWorkspace() {
   }
 
   function updateFoodGrams(mealId: string, itemId: string, grams: number) {
-    const safeGrams = Number.isFinite(grams) && grams >= 0 ? Math.round(grams * 10) / 10 : 0;
+    const safeGrams = Number.isFinite(grams) && grams >= 0 ? Math.round(grams * 100) / 100 : 0;
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
       meals: prev.meals.map((meal) =>
@@ -438,12 +440,12 @@ export function TodayWorkspace() {
       ...section,
       items: section.items.map((item) => ({
         ...item,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: generateClientUuid(),
       })),
     }));
     const clonedCustom = sourceRecord.customItems.map((item) => ({
       ...item,
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: generateClientUuid(),
     }));
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
@@ -1155,18 +1157,24 @@ export function TodayWorkspace() {
                               >
                                 <Minus size={12} />
                               </button>
-                              <input
-                                type="number"
-                                min="0"
-                                step="1"
-                                aria-label={`${item.name} 克重`}
+                              <NumericInput
+                                ariaLabel={`${item.name} 克重`}
                                 value={displayGrams}
-                                onChange={(e) => {
-                                  const nextDisplay = Number(e.target.value);
+                                min={0}
+                                max={10000}
+                                decimals={isConvertedView ? 1 : 2}
+                                formatKey={`${activeDisplay}:${ratioInfo.ratio}`}
+                                onCommit={(nextDisplay) => {
+                                  if (nextDisplay == null) return;
                                   updateFoodGrams(
                                     meal.id,
                                     item.id,
-                                    fromDisplayWeightGrams(nextDisplay, item.weightBasis, activeDisplay, ratioInfo.ratio),
+                                    fromDisplayWeightGrams(
+                                      nextDisplay,
+                                      item.weightBasis,
+                                      activeDisplay,
+                                      ratioInfo.ratio,
+                                    ),
                                   );
                                 }}
                                 className="w-14 bg-transparent text-center text-xs font-bold tabular-nums text-ink focus:outline-none"
@@ -1195,30 +1203,28 @@ export function TodayWorkspace() {
                               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                                 <label className="block">
                                   <span className="mb-1 block text-muted">最小克重 ({displayBasisText})</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
+                                  <NumericInput
+                                    allowEmpty
+                                    min={0}
+                                    max={10000}
+                                    decimals={isConvertedView ? 1 : 2}
+                                    formatKey={`${activeDisplay}:${ratioInfo.ratio}`}
                                     placeholder="不限"
-                                    aria-label={`${item.name} 最小克重`}
-                                    value={displayMin ?? ""}
-                                    onChange={(e) => {
-                                      const raw = e.target.value.trim();
-                                      if (raw === "") {
+                                    ariaLabel={`${item.name} 最小克重`}
+                                    value={displayMin}
+                                    onCommit={(parsed) => {
+                                      if (parsed == null) {
                                         updateItemFields(meal.id, item.id, { minGrams: null });
                                         return;
                                       }
-                                      const parsed = Number(raw);
-                                      if (Number.isFinite(parsed) && parsed >= 0) {
-                                        updateItemFields(meal.id, item.id, {
-                                          minGrams: fromDisplayWeightGrams(
-                                            parsed,
-                                            item.weightBasis,
-                                            activeDisplay,
-                                            ratioInfo.ratio,
-                                          ),
-                                        });
-                                      }
+                                      updateItemFields(meal.id, item.id, {
+                                        minGrams: fromDisplayWeightGrams(
+                                          parsed,
+                                          item.weightBasis,
+                                          activeDisplay,
+                                          ratioInfo.ratio,
+                                        ),
+                                      });
                                     }}
                                     className="field h-8 px-2 text-xs tabular-nums"
                                   />
@@ -1226,30 +1232,28 @@ export function TodayWorkspace() {
 
                                 <label className="block">
                                   <span className="mb-1 block text-muted">最大克重 ({displayBasisText})</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    step="1"
+                                  <NumericInput
+                                    allowEmpty
+                                    min={0}
+                                    max={10000}
+                                    decimals={isConvertedView ? 1 : 2}
+                                    formatKey={`${activeDisplay}:${ratioInfo.ratio}`}
                                     placeholder="不限"
-                                    aria-label={`${item.name} 最大克重`}
-                                    value={displayMax ?? ""}
-                                    onChange={(e) => {
-                                      const raw = e.target.value.trim();
-                                      if (raw === "") {
+                                    ariaLabel={`${item.name} 最大克重`}
+                                    value={displayMax}
+                                    onCommit={(parsed) => {
+                                      if (parsed == null) {
                                         updateItemFields(meal.id, item.id, { maxGrams: null });
                                         return;
                                       }
-                                      const parsed = Number(raw);
-                                      if (Number.isFinite(parsed) && parsed >= 0) {
-                                        updateItemFields(meal.id, item.id, {
-                                          maxGrams: fromDisplayWeightGrams(
-                                            parsed,
-                                            item.weightBasis,
-                                            activeDisplay,
-                                            ratioInfo.ratio,
-                                          ),
-                                        });
-                                      }
+                                      updateItemFields(meal.id, item.id, {
+                                        maxGrams: fromDisplayWeightGrams(
+                                          parsed,
+                                          item.weightBasis,
+                                          activeDisplay,
+                                          ratioInfo.ratio,
+                                        ),
+                                      });
                                     }}
                                     className="field h-8 px-2 text-xs tabular-nums"
                                   />
@@ -1260,23 +1264,15 @@ export function TodayWorkspace() {
                                     <span className="mb-1 block text-muted">
                                       熟生比 ({ratioInfo.source === "custom" ? "自定义" : ratioInfo.source === "catalog" ? "库内" : "估算"})
                                     </span>
-                                    <input
-                                      type="number"
-                                      min="0.1"
-                                      max="10"
-                                      step="0.05"
-                                      aria-label={`${item.name} 熟生比`}
+                                    <NumericInput
+                                      allowEmpty
+                                      min={0.1}
+                                      max={20}
+                                      decimals={2}
+                                      ariaLabel={`${item.name} 熟生比`}
                                       value={item.cookedRawRatio ?? ratioInfo.ratio}
-                                      onChange={(e) => {
-                                        const raw = e.target.value.trim();
-                                        if (raw === "") {
-                                          updateItemFields(meal.id, item.id, { cookedRawRatio: null });
-                                          return;
-                                        }
-                                        const parsed = Number(raw);
-                                        if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20) {
-                                          updateItemFields(meal.id, item.id, { cookedRawRatio: parsed });
-                                        }
+                                      onCommit={(parsed) => {
+                                        updateItemFields(meal.id, item.id, { cookedRawRatio: parsed });
                                       }}
                                       className="field h-8 px-2 text-xs tabular-nums"
                                     />

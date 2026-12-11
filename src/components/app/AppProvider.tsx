@@ -2,7 +2,7 @@
 
 import type { User } from "@supabase/supabase-js";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   applyMealPresetToDailyLog,
   archiveCustomFood,
@@ -130,6 +130,29 @@ export function AppProvider({
   const [mealPresets, setMealPresets] = useState<MealPresetRow[]>([]);
   const [dismissedAuditIds, setDismissedAuditIds] = useState<string[]>([]);
   const today = useZonedToday(preferences.timeZone);
+  const engineStateRef = useRef(engineState);
+  const dailySaveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const dailySaveSeqRef = useRef<Map<string, number>>(new Map());
+  const profileSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const profileSaveSeqRef = useRef(0);
+
+  useEffect(() => {
+    engineStateRef.current = engineState;
+  }, [engineState]);
+
+  useEffect(() => {
+    const dailyTimers = dailySaveTimersRef.current;
+    return () => {
+      for (const timer of dailyTimers.values()) {
+        clearTimeout(timer);
+      }
+      dailyTimers.clear();
+      if (profileSaveTimerRef.current != null) {
+        clearTimeout(profileSaveTimerRef.current);
+        profileSaveTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const hydrateAll = useCallback(async (targetUser: User) => {
     const [profileRes, logsRes, catalogRes, dailyLogsRes, presetsRes, targetsRes] = await Promise.allSettled([
@@ -166,11 +189,13 @@ export function AppProvider({
       hasError = true;
     }
 
-    setEngineState({
+    const nextState: EngineStateV1 = {
       version: 1,
       profile: nextProfile,
       dailyRecords: nextDailyRecords,
-    });
+    };
+    engineStateRef.current = nextState;
+    setEngineState(nextState);
 
     if (logsRes.status === "fulfilled") {
       setBodyLogs(logsRes.value);
@@ -230,64 +255,151 @@ export function AppProvider({
 
   const updateProfile = useCallback(
     async (updater: (prev: MetabolismProfile) => MetabolismProfile) => {
-      const nextProfile = updater(engineState.profile);
-      setEngineState((prev) => ({ ...prev, profile: nextProfile }));
-      if (!isLocalPreviewUser(user)) setSyncState("loading");
-      try {
-        const saved = await saveMetabolismProfile(user, nextProfile);
-        setEngineState((prev) => ({ ...prev, profile: saved }));
-        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
-      } catch {
-        setSyncState("error");
+      const nextProfile = updater(engineStateRef.current.profile);
+      const nextState: EngineStateV1 = {
+        ...engineStateRef.current,
+        profile: nextProfile,
+      };
+      engineStateRef.current = nextState;
+      setEngineState(nextState);
+
+      const seq = profileSaveSeqRef.current + 1;
+      profileSaveSeqRef.current = seq;
+      if (profileSaveTimerRef.current != null) {
+        clearTimeout(profileSaveTimerRef.current);
+        profileSaveTimerRef.current = null;
+      }
+
+      const persist = async () => {
+        if (!isLocalPreviewUser(user)) setSyncState("loading");
+        try {
+          const saved = await saveMetabolismProfile(user, nextProfile);
+          if (profileSaveSeqRef.current !== seq) return;
+          setEngineState((prev) => {
+            const updated: EngineStateV1 = { ...prev, profile: saved };
+            engineStateRef.current = updated;
+            return updated;
+          });
+          setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+        } catch {
+          if (profileSaveSeqRef.current === seq) {
+            setSyncState("error");
+          }
+        }
+      };
+
+      if (isLocalPreviewUser(user)) {
+        await persist();
+      } else {
+        setSyncState("loading");
+        profileSaveTimerRef.current = setTimeout(() => {
+          profileSaveTimerRef.current = null;
+          void persist();
+        }, 450);
       }
     },
-    [engineState.profile, user],
+    [user],
   );
 
   const upsertDailyRecord = useCallback(
     async (date: string, updater: (prev: DailyMealRecord) => DailyMealRecord) => {
-      const existing = engineState.dailyRecords[date] ?? createDefaultDailyMealRecord(date);
+      const currentSnapshot = engineStateRef.current;
+      const existing = currentSnapshot.dailyRecords[date] ?? createDefaultDailyMealRecord(date);
       const nextRecord = updater(existing);
-      setEngineState((prev) => ({
-        ...prev,
+      const nextState: EngineStateV1 = {
+        ...currentSnapshot,
         dailyRecords: {
-          ...prev.dailyRecords,
+          ...currentSnapshot.dailyRecords,
           [date]: nextRecord,
         },
-      }));
+      };
+      engineStateRef.current = nextState;
+      setEngineState(nextState);
 
-      if (!isLocalPreviewUser(user)) setSyncState("loading");
-      try {
-        const cycleInfo = resolveCycleDayType(engineState.profile.cycle, date);
-        const activeDayType = nextRecord.dayTypeOverride ?? cycleInfo.dayType;
-        const resistanceSets =
-          activeDayType === "training" ? engineState.profile.cycle.trainingDay.resistanceSets : 0;
-        const cardioMinutes =
-          activeDayType === "training"
-            ? engineState.profile.cycle.trainingDay.cardioMinutes
-            : engineState.profile.cycle.restDay.cardioMinutes;
+      const seq = (dailySaveSeqRef.current.get(date) ?? 0) + 1;
+      dailySaveSeqRef.current.set(date, seq);
+      const existingTimer = dailySaveTimersRef.current.get(date);
+      if (existingTimer != null) {
+        clearTimeout(existingTimer);
+        dailySaveTimersRef.current.delete(date);
+      }
 
-        const savedRecord = await saveDailyLog(user, {
-          record: nextRecord,
-          resolvedDayType: cycleInfo.dayType,
-          resistanceSets,
-          cardioMinutes,
-          foodIdBySlug: foodSlugToId,
-        });
+      const persist = async () => {
+        if (!isLocalPreviewUser(user)) setSyncState("loading");
+        try {
+          const profileSnapshot = engineStateRef.current.profile;
+          const cycleInfo = resolveCycleDayType(profileSnapshot.cycle, date);
+          const activeDayType = nextRecord.dayTypeOverride ?? cycleInfo.dayType;
+          const resistanceSets =
+            activeDayType === "training" ? profileSnapshot.cycle.trainingDay.resistanceSets : 0;
+          const cardioMinutes =
+            activeDayType === "training"
+              ? profileSnapshot.cycle.trainingDay.cardioMinutes
+              : profileSnapshot.cycle.restDay.cardioMinutes;
 
-        setEngineState((prev) => ({
-          ...prev,
-          dailyRecords: {
-            ...prev.dailyRecords,
-            [date]: savedRecord,
-          },
-        }));
-        setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
-      } catch {
-        setSyncState("error");
+          const savedRecord = await saveDailyLog(user, {
+            record: nextRecord,
+            resolvedDayType: cycleInfo.dayType,
+            resistanceSets,
+            cardioMinutes,
+            foodIdBySlug: foodSlugToId,
+          });
+
+          if (dailySaveSeqRef.current.get(date) !== seq) {
+            return;
+          }
+
+          const ratioByItemId = new Map<string, number | null>();
+          for (const m of nextRecord.meals) {
+            for (const it of m.items) {
+              if (it.cookedRawRatio !== undefined) {
+                ratioByItemId.set(it.id, it.cookedRawRatio ?? null);
+              }
+            }
+          }
+          const reconciled: DailyMealRecord = {
+            ...savedRecord,
+            meals: savedRecord.meals.map((m) => ({
+              ...m,
+              items: m.items.map((it) =>
+                ratioByItemId.has(it.id)
+                  ? { ...it, cookedRawRatio: ratioByItemId.get(it.id) ?? null }
+                  : it,
+              ),
+            })),
+          };
+
+          setEngineState((prev) => {
+            const updated: EngineStateV1 = {
+              ...prev,
+              dailyRecords: {
+                ...prev.dailyRecords,
+                [date]: reconciled,
+              },
+            };
+            engineStateRef.current = updated;
+            return updated;
+          });
+          setSyncState(isLocalPreviewUser(user) ? "local" : "saved");
+        } catch {
+          if (dailySaveSeqRef.current.get(date) === seq) {
+            setSyncState("error");
+          }
+        }
+      };
+
+      if (isLocalPreviewUser(user)) {
+        await persist();
+      } else {
+        setSyncState("loading");
+        const timer = setTimeout(() => {
+          dailySaveTimersRef.current.delete(date);
+          void persist();
+        }, 450);
+        dailySaveTimersRef.current.set(date, timer);
       }
     },
-    [engineState.dailyRecords, engineState.profile.cycle, foodSlugToId, user],
+    [foodSlugToId, user],
   );
 
   const recordMorningWeight = useCallback(

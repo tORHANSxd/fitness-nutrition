@@ -2,7 +2,6 @@
 
 import {
   createDefaultDailyMealRecord,
-  getCategoryGramBounds,
   type DailyMealRecord,
   type DailyMealSection,
   type MealFoodItem,
@@ -35,7 +34,6 @@ function normalizeMealItems(rawItems: unknown): MealFoodItem[] {
       continue;
     }
     const category = typeof item.category === "string" && item.category ? item.category : "其他";
-    const bounds = getCategoryGramBounds(category);
     const num = (v: unknown, fallback = 0) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback);
 
     items.push({
@@ -44,10 +42,14 @@ function normalizeMealItems(rawItems: unknown): MealFoodItem[] {
       name: item.name,
       category,
       weightBasis: typeof item.weightBasis === "string" ? item.weightBasis : "raw",
+      cookedRawRatio:
+        typeof item.cookedRawRatio === "number" && Number.isFinite(item.cookedRawRatio) && item.cookedRawRatio > 0
+          ? item.cookedRawRatio
+          : null,
       grams: num(item.grams, 0),
       locked: Boolean(item.locked),
-      minGrams: typeof item.minGrams === "number" && Number.isFinite(item.minGrams) && item.minGrams >= 0 ? item.minGrams : bounds.minGrams,
-      maxGrams: typeof item.maxGrams === "number" && Number.isFinite(item.maxGrams) && item.maxGrams > 0 ? item.maxGrams : bounds.maxGrams,
+      minGrams: typeof item.minGrams === "number" && Number.isFinite(item.minGrams) && item.minGrams >= 0 ? item.minGrams : null,
+      maxGrams: typeof item.maxGrams === "number" && Number.isFinite(item.maxGrams) && item.maxGrams >= 0 ? item.maxGrams : null,
       kcalPer100g: num(item.kcalPer100g, 0),
       proteinPer100g: num(item.proteinPer100g, 0),
       carbsPer100g: num(item.carbsPer100g, 0),

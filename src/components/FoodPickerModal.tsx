@@ -1,8 +1,8 @@
 "use client";
 
-import { Check, Plus, Search, UtensilsCrossed, X } from "lucide-react";
+import { ArrowLeftRight, Check, Plus, Search, UtensilsCrossed, X } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/components/app/AppProvider";
 import {
   FOOD_CATEGORIES,
@@ -15,13 +15,21 @@ import { getDefaultGramsForCategory } from "@/domain/meals";
 interface FoodPickerModalProps {
   open: boolean;
   mealName: string;
+  replaceItem?: { name: string; grams: number } | null;
   onClose: () => void;
   onAddFood: (food: CatalogFoodItem, grams: number) => void;
 }
 
-export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPickerModalProps) {
+export function FoodPickerModal({
+  open,
+  mealName,
+  replaceItem = null,
+  onClose,
+  onAddFood,
+}: FoodPickerModalProps) {
   const { foodOverrides, globalFoods, userFoods } = useApp();
   const personalFoods = useMemo(() => [...foodOverrides, ...userFoods], [foodOverrides, userFoods]);
+  const isReplaceMode = replaceItem != null;
 
   const [sourceTab, setSourceTab] = useState<"personal" | "global">(
     personalFoods.length > 0 ? "personal" : "global",
@@ -30,6 +38,14 @@ export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPick
   const [categoryFilter, setCategoryFilter] = useState<string>("全部");
   const [gramsById, setGramsById] = useState<Record<string, string>>({});
   const [addedHint, setAddedHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSearch("");
+    setCategoryFilter("全部");
+    setGramsById({});
+    setAddedHint(null);
+  }, [open, replaceItem?.name]);
 
   const filteredFoods = useMemo(() => {
     const base = sourceTab === "personal" ? personalFoods : globalFoods;
@@ -46,10 +62,18 @@ export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPick
   if (!open) return null;
 
   function handlePick(food: CatalogFoodItem) {
+    const fallbackGrams =
+      isReplaceMode && replaceItem && replaceItem.grams > 0
+        ? replaceItem.grams
+        : getDefaultGramsForCategory(food.category);
     const rawStr = gramsById[food.id];
-    const parsed = rawStr != null ? Number(rawStr) : getDefaultGramsForCategory(food.category);
-    const grams = Number.isFinite(parsed) && parsed >= 0 ? parsed : getDefaultGramsForCategory(food.category);
+    const parsed = rawStr != null ? Number(rawStr) : fallbackGrams;
+    const grams = Number.isFinite(parsed) && parsed >= 0 ? parsed : fallbackGrams;
     onAddFood(food, grams);
+    if (isReplaceMode) {
+      onClose();
+      return;
+    }
     setAddedHint(`已加入「${mealName}」：${food.name} (${grams}g)`);
   }
 
@@ -58,14 +82,18 @@ export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPick
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={`添加食物到${mealName}`}
+      aria-label={isReplaceMode ? `替换${replaceItem?.name ?? "食物"}` : `添加食物到${mealName}`}
     >
       <div className="flex h-[88dvh] w-full flex-col rounded-t-2xl border border-line bg-surface shadow-2xl sm:h-[640px] sm:max-w-[680px] sm:rounded-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-wider text-muted">Add Food</p>
-            <h2 className="text-base font-bold text-ink">添加食物到「{mealName}」</h2>
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted">
+              {isReplaceMode ? "Replace Food" : "Add Food"}
+            </p>
+            <h2 className="text-base font-bold text-ink">
+              {isReplaceMode ? `替换「${mealName}」中的「${replaceItem?.name}」` : `添加食物到「${mealName}」`}
+            </h2>
           </div>
           <div className="flex items-center gap-2">
             <Link href="/foods" onClick={onClose} className="btn-secondary h-8 min-h-8 px-2.5 text-xs">
@@ -154,7 +182,11 @@ export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPick
             filteredFoods.map((food) => {
               const basisLabel =
                 WEIGHT_BASIS_LABELS[(food.weightBasis ?? "none") as FoodWeightBasis] ?? String(food.weightBasis);
-              const gramsValue = gramsById[food.id] ?? String(getDefaultGramsForCategory(food.category));
+              const defaultDisplayGrams =
+                isReplaceMode && replaceItem && replaceItem.grams > 0
+                  ? replaceItem.grams
+                  : getDefaultGramsForCategory(food.category);
+              const gramsValue = gramsById[food.id] ?? String(defaultDisplayGrams);
 
               return (
                 <div key={food.id} className="flex items-center justify-between gap-3 py-3">
@@ -193,8 +225,8 @@ export function FoodPickerModal({ open, mealName, onClose, onAddFood }: FoodPick
                       onClick={() => handlePick(food)}
                       className="inline-flex h-8 items-center gap-1 rounded-lg bg-ink px-2.5 text-xs font-semibold text-surface hover:opacity-90"
                     >
-                      <Plus size={12} />
-                      <span>添加</span>
+                      {isReplaceMode ? <ArrowLeftRight size={12} /> : <Plus size={12} />}
+                      <span>{isReplaceMode ? "替换" : "添加"}</span>
                     </button>
                   </div>
                 </div>

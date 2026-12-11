@@ -2,7 +2,9 @@
 
 import {
   AlertTriangle,
+  ArrowLeftRight,
   ArrowRight,
+  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +20,7 @@ import {
   RefreshCw,
   Scale,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Undo2,
@@ -26,6 +29,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
+import { DateRecordPickerModal } from "@/components/DateRecordPickerModal";
 import { FoodAuditDrawer } from "@/components/FoodAuditDrawer";
 import { FoodPickerModal } from "@/components/FoodPickerModal";
 import { MealPrepDrawer } from "@/components/MealPrepDrawer";
@@ -36,13 +40,19 @@ import {
   applyMealModifiers,
   calculateItemMacros,
   calculateMealSectionMacros,
+  canToggleRawCooked,
   createDefaultDailyMealRecord,
   createDefaultMealSections,
   createMealFoodItem,
+  fromDisplayWeightGrams,
+  resolveCookedRawRatio,
   solveMealGrams,
   summarizeDailyIntake,
+  toDisplayWeightGrams,
   type DailyMealRecord,
   type DailyMealSection,
+  type MealFoodItem,
+  type WeightDisplayBasis,
 } from "@/domain/meals";
 import {
   calculateDailyTargets,
@@ -98,19 +108,47 @@ export function TodayWorkspace() {
     activeFoodIssueCount,
     bodyLogs,
     engineState,
+    foodOverrides,
+    globalFoods,
+    preferences,
     recordMorningWeight,
     refreshTargetsFromWeight,
     today,
     upsertDailyRecord,
+    userFoods,
   } = useApp();
 
   const [selectedDate, setSelectedDate] = useState(today);
+  const [calendarModalMode, setCalendarModalMode] = useState<"select" | "copy" | null>(null);
   const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
   const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
-  const [pickerMealId, setPickerMealId] = useState<string | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<
+    | { mode: "add"; mealId: string }
+    | { mode: "replace"; mealId: string; itemId: string; currentItem: MealFoodItem }
+    | null
+  >(null);
+  const [globalWeightDisplay, setGlobalWeightDisplay] = useState<"native" | WeightDisplayBasis>("native");
+  const [itemWeightDisplay, setItemWeightDisplay] = useState<Record<string, WeightDisplayBasis>>({});
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [undoMeals, setUndoMeals] = useState<DailyMealSection[] | null>(null);
   const [actionHint, setActionHint] = useState<string | null>(null);
+
+  const foodLookupById = useMemo(() => {
+    const map = new Map<string, CatalogFoodItem>();
+    for (const food of [...globalFoods, ...userFoods, ...foodOverrides]) {
+      map.set(food.id, food);
+      if (food.baseFoodId) {
+        map.set(food.baseFoodId, food);
+      }
+    }
+    return map;
+  }, [foodOverrides, globalFoods, userFoods]);
+
+  const bodyLogDates = useMemo(
+    () => new Set(bodyLogs.filter((b) => b.weightKg != null && b.weightKg > 0).map((b) => b.logDate)),
+    [bodyLogs],
+  );
 
   const latestLoggedWeight = useMemo(() => {
     const sorted = [...bodyLogs].sort((a, b) => b.logDate.localeCompare(a.logDate));
@@ -132,7 +170,8 @@ export function TodayWorkspace() {
   useEffect(() => {
     setUndoMeals(null);
     setActionHint(null);
-    setPickerMealId(null);
+    setPickerTarget(null);
+    setExpandedItemId(null);
   }, [selectedDate]);
 
   // Quick custom food inline inputs
@@ -216,6 +255,35 @@ export function TodayWorkspace() {
       ...prev,
       meals: prev.meals.map((meal) =>
         meal.id === mealId ? { ...meal, items: [...meal.items, nextItem] } : meal,
+      ),
+    }));
+  }
+
+  function replaceFoodInMeal(mealId: string, itemId: string, food: CatalogFoodItem, grams: number) {
+    setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
+    const nextItem = createMealFoodItem(food, grams);
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId
+          ? { ...meal, items: meal.items.map((item) => (item.id === itemId ? nextItem : item)) }
+          : meal,
+      ),
+    }));
+    setExpandedItemId(null);
+    setActionHint(`已替换为「${food.name} (${grams}g)」。`);
+  }
+
+  function updateItemFields(mealId: string, itemId: string, patch: Partial<MealFoodItem>) {
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId
+          ? {
+              ...meal,
+              items: meal.items.map((item) => (item.id === itemId ? { ...item, ...patch } : item)),
+            }
+          : meal,
       ),
     }));
   }
@@ -334,19 +402,6 @@ export function TodayWorkspace() {
     setActionHint("已恢复到计算前的餐食克重。");
   }
 
-  const latestNonEmptyRecord = useMemo(() => {
-    const dates = Object.keys(engineState.dailyRecords)
-      .filter((d) => d !== selectedDate)
-      .sort((a, b) => b.localeCompare(a));
-    for (const d of dates) {
-      const rec = engineState.dailyRecords[d];
-      if (rec?.meals?.some((m) => m.items.length > 0)) {
-        return rec;
-      }
-    }
-    return null;
-  }, [engineState.dailyRecords, selectedDate]);
-
   const recordedHistory = useMemo(() => {
     return Object.values(engineState.dailyRecords)
       .filter((rec) => rec.meals.some((m) => m.items.length > 0) || rec.customItems.length > 0)
@@ -365,21 +420,37 @@ export function TodayWorkspace() {
       });
   }, [engineState.dailyRecords, profile.cycle]);
 
-  function copyLatestDayMeals() {
-    if (!latestNonEmptyRecord) return;
+  const copyableOtherDaysCount = useMemo(
+    () => recordedHistory.filter((entry) => entry.date !== selectedDate).length,
+    [recordedHistory, selectedDate],
+  );
+
+  function copyMealsFromDate(sourceDate: string) {
+    const sourceRecord = engineState.dailyRecords[sourceDate];
+    if (
+      !sourceRecord ||
+      (!sourceRecord.meals.some((m) => m.items.length > 0) && sourceRecord.customItems.length === 0)
+    ) {
+      return;
+    }
     setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
-    const clonedMeals: DailyMealSection[] = latestNonEmptyRecord.meals.map((section) => ({
+    const clonedMeals: DailyMealSection[] = sourceRecord.meals.map((section) => ({
       ...section,
       items: section.items.map((item) => ({
         ...item,
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       })),
     }));
+    const clonedCustom = sourceRecord.customItems.map((item) => ({
+      ...item,
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    }));
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
       meals: clonedMeals,
+      customItems: clonedCustom.length > 0 ? clonedCustom : prev.customItems,
     }));
-    setActionHint(`已复制 ${latestNonEmptyRecord.date} 的食物搭配到当前日期。`);
+    setActionHint(`已复制 ${sourceDate} 的食物搭配到当前日期。`);
   }
 
   function addCustomMeal() {
@@ -422,8 +493,8 @@ export function TodayWorkspace() {
   }
 
   const activePickerMeal = useMemo(
-    () => record.meals.find((m) => m.id === pickerMealId) ?? null,
-    [pickerMealId, record.meals],
+    () => (pickerTarget ? record.meals.find((m) => m.id === pickerTarget.mealId) ?? null : null),
+    [pickerTarget, record.meals],
   );
 
   const weightNeedsSync = latestLoggedWeight != null && Math.abs(latestLoggedWeight - profile.weightKg) >= 0.05;
@@ -460,17 +531,15 @@ export function TodayWorkspace() {
               </button>
             </div>
 
-            <input
-              type="date"
-              value={selectedDate}
-              onChange={(e) => {
-                if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) {
-                  setSelectedDate(e.target.value);
-                }
-              }}
-              aria-label="选择日期"
-              className="rounded-xl border border-line bg-panel/60 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-ink focus:outline-none"
-            />
+            <button
+              type="button"
+              onClick={() => setCalendarModalMode("select")}
+              className="btn-secondary text-xs tabular-nums"
+              title="打开日历并标明有饮食/体重记录的日期"
+            >
+              <CalendarDays size={14} className="text-carbs" />
+              <span>日历选日期</span>
+            </button>
 
             <button
               type="button"
@@ -770,6 +839,34 @@ export function TodayWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex rounded-xl border border-line bg-panel p-0.5 text-[11px]"
+              role="group"
+              aria-label="全局生熟重显示口径"
+            >
+              {(
+                [
+                  { id: "native", label: "默认口径" },
+                  { id: "raw", label: "全部生重" },
+                  { id: "cooked", label: "全部熟重" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setGlobalWeightDisplay(opt.id);
+                    setItemWeightDisplay({});
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 font-semibold transition-colors ${
+                    globalWeightDisplay === opt.id ? "bg-ink text-surface" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={runSolveMealGrams}
@@ -790,14 +887,15 @@ export function TodayWorkspace() {
               </button>
             )}
 
-            {latestNonEmptyRecord && (
+            {copyableOtherDaysCount > 0 && (
               <button
                 type="button"
-                onClick={copyLatestDayMeals}
+                onClick={() => setCalendarModalMode("copy")}
                 className="btn-secondary h-9 min-h-9 px-3 text-xs"
+                title="从日历选择任意有记录日期复制餐食"
               >
                 <Copy size={14} />
-                <span>复制 {latestNonEmptyRecord.date.slice(5)}</span>
+                <span>复制其他日期</span>
               </button>
             )}
 
@@ -852,7 +950,7 @@ export function TodayWorkspace() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setPickerMealId(meal.id)}
+                      onClick={() => setPickerTarget({ mode: "add", mealId: meal.id })}
                       className="inline-flex h-8 items-center gap-1 rounded-xl bg-ink px-2.5 text-xs font-semibold text-surface hover:opacity-90"
                     >
                       <Plus size={13} />
@@ -879,8 +977,52 @@ export function TodayWorkspace() {
                   <div className="divide-y divide-line rounded-xl border border-line bg-panel/35">
                     {meal.items.map((item) => {
                       const itemMacros = calculateItemMacros(item);
+                      const catalogMatch = foodLookupById.get(item.foodId);
+                      const toggleable = canToggleRawCooked(item, catalogMatch?.cookedRawRatio);
+                      const ratioInfo = resolveCookedRawRatio(item, catalogMatch?.cookedRawRatio);
+                      const nativeDisplayBasis: WeightDisplayBasis =
+                        item.weightBasis === "cooked" ? "cooked" : "raw";
+                      const activeDisplay: WeightDisplayBasis =
+                        itemWeightDisplay[item.id] ??
+                        (globalWeightDisplay === "native" || !toggleable
+                          ? nativeDisplayBasis
+                          : globalWeightDisplay);
+
                       const basisLabel =
                         WEIGHT_BASIS_LABELS[item.weightBasis as FoodWeightBasis] ?? item.weightBasis;
+                      const displayBasisText =
+                        activeDisplay === "cooked"
+                          ? "熟重"
+                          : item.weightBasis === "ready_to_eat"
+                            ? "开袋即食"
+                            : "生重";
+
+                      const displayGrams = toDisplayWeightGrams(
+                        item.grams,
+                        item.weightBasis,
+                        activeDisplay,
+                        ratioInfo.ratio,
+                      );
+                      const displayMin =
+                        item.minGrams != null
+                          ? toDisplayWeightGrams(item.minGrams, item.weightBasis, activeDisplay, ratioInfo.ratio)
+                          : null;
+                      const displayMax =
+                        item.maxGrams != null
+                          ? toDisplayWeightGrams(item.maxGrams, item.weightBasis, activeDisplay, ratioInfo.ratio)
+                          : null;
+
+                      const boundsLabel =
+                        displayMin == null && displayMax == null
+                          ? "范围：不限"
+                          : displayMin != null && displayMax != null
+                            ? `${displayMin}~${displayMax}g`
+                            : displayMin != null
+                              ? `≥ ${displayMin}g`
+                              : `≤ ${displayMax}g`;
+                      const hasBounds = item.minGrams != null || item.maxGrams != null;
+                      const isExpanded = expandedItemId === item.id;
+                      const isConvertedView = toggleable && activeDisplay !== (item.weightBasis === "cooked" ? "cooked" : "raw");
                       const stepDelta =
                         item.category === "坚果" || item.category === "食物配料" || item.category === "补剂"
                           ? 5
@@ -891,14 +1033,79 @@ export function TodayWorkspace() {
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-sm font-semibold text-ink">{item.name}</span>
-                                <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-medium text-carbs border border-line">
-                                  {basisLabel}
-                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPickerTarget({
+                                      mode: "replace",
+                                      mealId: meal.id,
+                                      itemId: item.id,
+                                      currentItem: item,
+                                    })
+                                  }
+                                  aria-label={`替换 ${item.name}`}
+                                  title="点击替换为其他食物"
+                                  className="group inline-flex min-w-0 items-center gap-1 text-left text-sm font-semibold text-ink hover:text-carbs"
+                                >
+                                  <span className="truncate underline-offset-2 group-hover:underline">
+                                    {item.name}
+                                  </span>
+                                  <ArrowLeftRight
+                                    size={11}
+                                    className="shrink-0 text-muted opacity-65 transition-opacity group-hover:text-carbs group-hover:opacity-100"
+                                  />
+                                </button>
+
+                                {toggleable ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setItemWeightDisplay((prev) => ({
+                                        ...prev,
+                                        [item.id]: activeDisplay === "raw" ? "cooked" : "raw",
+                                      }))
+                                    }
+                                    aria-label={`切换 ${item.name} 生熟重显示`}
+                                    title={`当前显示${displayBasisText}（熟生比 ${ratioInfo.ratio}）；点击切换生重/熟重`}
+                                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                                      isConvertedView
+                                        ? "border-carbs bg-carbs/15 text-carbs"
+                                        : "border-line bg-surface text-carbs hover:border-carbs"
+                                    }`}
+                                  >
+                                    <span>{displayBasisText}</span>
+                                    <span className="opacity-70">⇄</span>
+                                  </button>
+                                ) : (
+                                  <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-medium text-carbs border border-line">
+                                    {basisLabel}
+                                  </span>
+                                )}
+
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedItemId((cur) => (cur === item.id ? null : item.id))}
+                                  aria-expanded={isExpanded}
+                                  aria-label={`设置 ${item.name} 上下限与熟生比`}
+                                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium tabular-nums transition-colors ${
+                                    hasBounds || isExpanded
+                                      ? "border-calibration bg-calibration/15 text-calibration"
+                                      : "border-line bg-surface text-muted hover:text-ink"
+                                  }`}
+                                >
+                                  <SlidersHorizontal size={10} />
+                                  <span>{boundsLabel}</span>
+                                </button>
                               </div>
                               <p className="mt-0.5 text-[11px] tabular-nums text-muted">
                                 <strong className="text-ink">{itemMacros.kcal} kcal</strong> · P {itemMacros.proteinG}g · C{" "}
                                 {itemMacros.carbsG}g · F {itemMacros.fatG}g
+                                {isConvertedView && (
+                                  <span className="ml-2 text-carbs">
+                                    （{displayBasisText} {displayGrams}g ≈ {basisLabel}{" "}
+                                    {Math.round(item.grams * 10) / 10}g · 熟生比 {ratioInfo.ratio}）
+                                  </span>
+                                )}
                               </p>
                             </div>
 
@@ -930,13 +1137,20 @@ export function TodayWorkspace() {
 
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[11px] text-muted">
-                              每 100g：{item.kcalPer100g} kcal · P {item.proteinPer100g}
+                              每 100g（{basisLabel}）：{item.kcalPer100g} kcal · P {item.proteinPer100g}
                             </span>
                             <div className="inline-flex items-center rounded-lg border border-line bg-surface p-0.5">
                               <button
                                 type="button"
                                 aria-label={`减少 ${item.name} 克数`}
-                                onClick={() => updateFoodGrams(meal.id, item.id, Math.max(0, item.grams - stepDelta))}
+                                onClick={() => {
+                                  const nextDisplay = Math.max(0, Math.round((displayGrams - stepDelta) * 10) / 10);
+                                  updateFoodGrams(
+                                    meal.id,
+                                    item.id,
+                                    fromDisplayWeightGrams(nextDisplay, item.weightBasis, activeDisplay, ratioInfo.ratio),
+                                  );
+                                }}
                                 className="inline-flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
                               >
                                 <Minus size={12} />
@@ -946,21 +1160,157 @@ export function TodayWorkspace() {
                                 min="0"
                                 step="1"
                                 aria-label={`${item.name} 克重`}
-                                value={item.grams}
-                                onChange={(e) => updateFoodGrams(meal.id, item.id, Number(e.target.value))}
+                                value={displayGrams}
+                                onChange={(e) => {
+                                  const nextDisplay = Number(e.target.value);
+                                  updateFoodGrams(
+                                    meal.id,
+                                    item.id,
+                                    fromDisplayWeightGrams(nextDisplay, item.weightBasis, activeDisplay, ratioInfo.ratio),
+                                  );
+                                }}
                                 className="w-14 bg-transparent text-center text-xs font-bold tabular-nums text-ink focus:outline-none"
                               />
                               <span className="pr-1 text-[11px] text-muted">g</span>
                               <button
                                 type="button"
                                 aria-label={`增加 ${item.name} 克数`}
-                                onClick={() => updateFoodGrams(meal.id, item.id, item.grams + stepDelta)}
+                                onClick={() => {
+                                  const nextDisplay = Math.round((displayGrams + stepDelta) * 10) / 10;
+                                  updateFoodGrams(
+                                    meal.id,
+                                    item.id,
+                                    fromDisplayWeightGrams(nextDisplay, item.weightBasis, activeDisplay, ratioInfo.ratio),
+                                  );
+                                }}
                                 className="inline-flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
                               >
                                 <Plus size={12} />
                               </button>
                             </div>
                           </div>
+
+                          {isExpanded && (
+                            <div className="rounded-xl border border-line bg-surface/90 p-2.5 space-y-2 text-[11px]">
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <label className="block">
+                                  <span className="mb-1 block text-muted">最小克重 ({displayBasisText})</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    placeholder="不限"
+                                    aria-label={`${item.name} 最小克重`}
+                                    value={displayMin ?? ""}
+                                    onChange={(e) => {
+                                      const raw = e.target.value.trim();
+                                      if (raw === "") {
+                                        updateItemFields(meal.id, item.id, { minGrams: null });
+                                        return;
+                                      }
+                                      const parsed = Number(raw);
+                                      if (Number.isFinite(parsed) && parsed >= 0) {
+                                        updateItemFields(meal.id, item.id, {
+                                          minGrams: fromDisplayWeightGrams(
+                                            parsed,
+                                            item.weightBasis,
+                                            activeDisplay,
+                                            ratioInfo.ratio,
+                                          ),
+                                        });
+                                      }
+                                    }}
+                                    className="field h-8 px-2 text-xs tabular-nums"
+                                  />
+                                </label>
+
+                                <label className="block">
+                                  <span className="mb-1 block text-muted">最大克重 ({displayBasisText})</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    placeholder="不限"
+                                    aria-label={`${item.name} 最大克重`}
+                                    value={displayMax ?? ""}
+                                    onChange={(e) => {
+                                      const raw = e.target.value.trim();
+                                      if (raw === "") {
+                                        updateItemFields(meal.id, item.id, { maxGrams: null });
+                                        return;
+                                      }
+                                      const parsed = Number(raw);
+                                      if (Number.isFinite(parsed) && parsed >= 0) {
+                                        updateItemFields(meal.id, item.id, {
+                                          maxGrams: fromDisplayWeightGrams(
+                                            parsed,
+                                            item.weightBasis,
+                                            activeDisplay,
+                                            ratioInfo.ratio,
+                                          ),
+                                        });
+                                      }
+                                    }}
+                                    className="field h-8 px-2 text-xs tabular-nums"
+                                  />
+                                </label>
+
+                                {toggleable && (
+                                  <label className="block">
+                                    <span className="mb-1 block text-muted">
+                                      熟生比 ({ratioInfo.source === "custom" ? "自定义" : ratioInfo.source === "catalog" ? "库内" : "估算"})
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min="0.1"
+                                      max="10"
+                                      step="0.05"
+                                      aria-label={`${item.name} 熟生比`}
+                                      value={item.cookedRawRatio ?? ratioInfo.ratio}
+                                      onChange={(e) => {
+                                        const raw = e.target.value.trim();
+                                        if (raw === "") {
+                                          updateItemFields(meal.id, item.id, { cookedRawRatio: null });
+                                          return;
+                                        }
+                                        const parsed = Number(raw);
+                                        if (Number.isFinite(parsed) && parsed > 0 && parsed <= 20) {
+                                          updateItemFields(meal.id, item.id, { cookedRawRatio: parsed });
+                                        }
+                                      }}
+                                      className="field h-8 px-2 text-xs tabular-nums"
+                                    />
+                                  </label>
+                                )}
+
+                                <div className="flex items-end">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateItemFields(meal.id, item.id, { minGrams: null, maxGrams: null })
+                                    }
+                                    className="btn-secondary h-8 min-h-8 w-full px-2 text-[11px]"
+                                  >
+                                    恢复不限
+                                  </button>
+                                </div>
+                              </div>
+
+                              {item.minGrams != null &&
+                                item.maxGrams != null &&
+                                item.minGrams > item.maxGrams && (
+                                  <p className="font-medium text-guardrail">
+                                    最小克重不能大于最大克重（自动计算时将以下限为准）
+                                  </p>
+                                )}
+                              {((item.minGrams != null && item.grams < item.minGrams) ||
+                                (item.maxGrams != null && item.grams > item.maxGrams)) && (
+                                <p className="text-calibration">
+                                  当前克重在设定范围之外，点击「自动计算克重」将约束在设定范围内。
+                                </p>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -1191,12 +1541,37 @@ export function TodayWorkspace() {
         </div>
       )}
       <FoodPickerModal
-        open={activePickerMeal != null}
+        open={activePickerMeal != null && pickerTarget != null}
         mealName={activePickerMeal?.name ?? "餐次"}
-        onClose={() => setPickerMealId(null)}
+        replaceItem={
+          pickerTarget?.mode === "replace"
+            ? { name: pickerTarget.currentItem.name, grams: pickerTarget.currentItem.grams }
+            : null
+        }
+        onClose={() => setPickerTarget(null)}
         onAddFood={(food, grams) => {
-          if (activePickerMeal) {
+          if (!activePickerMeal || !pickerTarget) return;
+          if (pickerTarget.mode === "replace") {
+            replaceFoodInMeal(activePickerMeal.id, pickerTarget.itemId, food, grams);
+          } else {
             addFoodToMeal(activePickerMeal.id, food, grams);
+          }
+        }}
+      />
+      <DateRecordPickerModal
+        open={calendarModalMode != null}
+        mode={calendarModalMode ?? "select"}
+        today={today}
+        selectedDate={selectedDate}
+        weekStartsOn={preferences.weekStartsOn}
+        dailyRecords={engineState.dailyRecords}
+        bodyLogDates={bodyLogDates}
+        onClose={() => setCalendarModalMode(null)}
+        onConfirmDate={(date) => {
+          if (calendarModalMode === "copy") {
+            copyMealsFromDate(date);
+          } else {
+            setSelectedDate(date);
           }
         }}
       />

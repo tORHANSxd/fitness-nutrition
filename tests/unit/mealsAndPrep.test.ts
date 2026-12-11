@@ -3,10 +3,14 @@ import { GLOBAL_CORE_FOODS } from "@/domain/globalFoods";
 import { calculateMealPrepSplit } from "@/domain/mealPrep";
 import {
   applyMealModifiers,
+  canToggleRawCooked,
   createDefaultDailyMealRecord,
   createMealFoodItem,
+  fromDisplayWeightGrams,
+  resolveCookedRawRatio,
   solveMealGrams,
   summarizeDailyIntake,
+  toDisplayWeightGrams,
 } from "@/domain/meals";
 
 describe("free-form daily meals, gram solver, and meal-prep splitter", () => {
@@ -88,5 +92,69 @@ describe("free-form daily meals, gram solver, and meal-prep splitter", () => {
 
     const invalid = calculateMealPrepSplit({ rawWeightG: 0, cookedWeightG: 500, portions: 3 });
     expect(invalid.valid).toBe(false);
+  });
+
+  it("defaults minGrams and maxGrams to null and respects explicit custom bounds during solving", () => {
+    const rice = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-rice-white-raw")!;
+    const chicken = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-chicken-breast-raw")!;
+
+    const riceItem = createMealFoodItem(rice, 150);
+    expect(riceItem.minGrams).toBeNull();
+    expect(riceItem.maxGrams).toBeNull();
+
+    const constrainedChicken = {
+      ...createMealFoodItem(chicken, 150),
+      minGrams: 180,
+      maxGrams: 220,
+    };
+
+    const solved = solveMealGrams(
+      [
+        {
+          id: "lunch",
+          name: "午餐",
+          ratio: 0.4,
+          eatingOutMultiplier: false,
+          hiddenOil15g: false,
+          items: [riceItem, constrainedChicken],
+        },
+      ],
+      { kcal: 1400, proteinG: 70, carbsG: 240, fatG: 15 },
+      [],
+    );
+
+    const solvedRice = solved.meals[0].items[0];
+    const solvedChicken = solved.meals[0].items[1];
+    expect(solvedChicken.grams).toBeGreaterThanOrEqual(180);
+    expect(solvedChicken.grams).toBeLessThanOrEqual(220);
+    expect(solvedRice.grams).toBeGreaterThan(250);
+  });
+
+  it("converts raw/cooked display weights accurately without mutating underlying macros", () => {
+    const rice = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-rice-white-raw")!; // raw, ratio 2.3
+    const chicken = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-chicken-breast-raw")!; // raw, ratio 0.72
+    const oil = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-cooking-oil-rte")!; // ready_to_eat, ratio null
+
+    const riceItem = createMealFoodItem(rice, 100);
+    expect(canToggleRawCooked(riceItem, rice.cookedRawRatio)).toBe(true);
+    const riceRatio = resolveCookedRawRatio(riceItem, rice.cookedRawRatio);
+    expect(riceRatio).toEqual({ ratio: 2.3, source: "custom" });
+
+    const cookedRiceGrams = toDisplayWeightGrams(riceItem.grams, "raw", "cooked", riceRatio.ratio);
+    expect(cookedRiceGrams).toBe(230);
+    expect(fromDisplayWeightGrams(cookedRiceGrams, "raw", "cooked", riceRatio.ratio)).toBe(100);
+
+    const chickenItem = createMealFoodItem(chicken, 150);
+    const chickenRatio = resolveCookedRawRatio(chickenItem, chicken.cookedRawRatio);
+    expect(toDisplayWeightGrams(150, "raw", "cooked", chickenRatio.ratio)).toBe(108);
+    expect(fromDisplayWeightGrams(108, "raw", "cooked", chickenRatio.ratio)).toBe(150);
+
+    // Cooked native -> raw display
+    expect(toDisplayWeightGrams(230, "cooked", "raw", 2.3)).toBe(100);
+    expect(fromDisplayWeightGrams(100, "cooked", "raw", 2.3)).toBe(230);
+
+    // Ready-to-eat item without ratio is not toggleable
+    const oilItem = createMealFoodItem(oil, 10);
+    expect(canToggleRawCooked(oilItem, oil.cookedRawRatio)).toBe(false);
   });
 });

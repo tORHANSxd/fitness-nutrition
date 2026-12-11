@@ -9,7 +9,6 @@ import type {
 import type { CatalogFoodItem } from "@/domain/globalFoods";
 import {
   createDefaultMealSections,
-  getCategoryGramBounds,
   type CustomMealItem,
   type DailyMealRecord,
   type DailyMealSection,
@@ -240,7 +239,6 @@ export function mapDailyLogRowToMealRecord(row: DailyLogRow): DailyMealRecord {
     if (!targetSection) {
       targetSection = sections[0];
     }
-    const bounds = getCategoryGramBounds(item.food_category_snapshot);
     const mealItem: MealFoodItem = {
       id: item.id,
       foodId: item.food_id ?? item.legacy_food_ref ?? item.id,
@@ -249,8 +247,8 @@ export function mapDailyLogRowToMealRecord(row: DailyLogRow): DailyMealRecord {
       weightBasis: item.weight_basis_snapshot,
       grams: num(item.weight_g),
       locked: Boolean(item.locked),
-      minGrams: nullableNum(item.min_weight_g) ?? bounds.minGrams,
-      maxGrams: nullableNum(item.max_weight_g) ?? bounds.maxGrams,
+      minGrams: nullableNum(item.min_weight_g),
+      maxGrams: nullableNum(item.max_weight_g),
       kcalPer100g: num(item.snapshot_kcal_per_100g),
       proteinPer100g: num(item.snapshot_protein_g_per_100g),
       carbsPer100g: num(item.snapshot_carbs_g_per_100g),
@@ -338,8 +336,14 @@ export function mapMealRecordToUpsertPayload(input: {
         weight_basis_snapshot: basis,
         weight_g: weightG,
         locked: Boolean(item.locked),
-        min_weight_g: item.minGrams ?? null,
-        max_weight_g: item.maxGrams ?? null,
+        min_weight_g:
+          item.minGrams != null && Number.isFinite(item.minGrams) && item.minGrams >= 0
+            ? round4(item.minGrams)
+            : null,
+        max_weight_g:
+          item.maxGrams != null && Number.isFinite(item.maxGrams) && item.maxGrams >= 0
+            ? round4(item.maxGrams)
+            : null,
         dine_out_multiplier: 1.0,
         hidden_oil_g: 0,
         snapshot_kcal: round4(kcal100 * factor),

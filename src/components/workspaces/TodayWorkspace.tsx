@@ -6,9 +6,12 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Dumbbell,
   Flame,
   Footprints,
+  Lock,
+  LockOpen,
   Minus,
   Plus,
   RefreshCw,
@@ -16,22 +19,28 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Undo2,
+  Wand2,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { FoodAuditDrawer } from "@/components/FoodAuditDrawer";
+import { FoodPickerModal } from "@/components/FoodPickerModal";
 import { MealPrepDrawer } from "@/components/MealPrepDrawer";
 import { useApp } from "@/components/app/AppProvider";
 import { evaluateCalibration } from "@/domain/calibration";
+import { WEIGHT_BASIS_LABELS, type CatalogFoodItem, type FoodWeightBasis } from "@/domain/globalFoods";
 import {
-  BREAKFAST_PRESET,
-  MAIN_MEAL_PRESETS,
-  SNACK_PRESETS,
   applyMealModifiers,
+  calculateItemMacros,
+  calculateMealSectionMacros,
   createDefaultDailyMealRecord,
-  resolveSlotPreset,
+  createDefaultMealSections,
+  createMealFoodItem,
+  solveMealGrams,
   summarizeDailyIntake,
   type DailyMealRecord,
+  type DailyMealSection,
 } from "@/domain/meals";
 import {
   calculateDailyTargets,
@@ -96,6 +105,9 @@ export function TodayWorkspace() {
   const [selectedDate, setSelectedDate] = useState(today);
   const [prepDrawerOpen, setPrepDrawerOpen] = useState(false);
   const [auditDrawerOpen, setAuditDrawerOpen] = useState(false);
+  const [pickerMealId, setPickerMealId] = useState<string | null>(null);
+  const [undoMeals, setUndoMeals] = useState<DailyMealSection[] | null>(null);
+  const [actionHint, setActionHint] = useState<string | null>(null);
 
   const latestLoggedWeight = useMemo(() => {
     const sorted = [...bodyLogs].sort((a, b) => b.logDate.localeCompare(a.logDate));
@@ -113,6 +125,12 @@ export function TodayWorkspace() {
   useEffect(() => {
     setWeightInput(defaultStepperWeight.toFixed(1));
   }, [defaultStepperWeight, selectedDate]);
+
+  useEffect(() => {
+    setUndoMeals(null);
+    setActionHint(null);
+    setPickerMealId(null);
+  }, [selectedDate]);
 
   // Quick custom food inline inputs
   const [customName, setCustomName] = useState("");
@@ -137,7 +155,7 @@ export function TodayWorkspace() {
 
   const targets = useMemo(() => calculateDailyTargets(profile, selectedDate), [profile, selectedDate]);
   const dayTarget = activeDayType === "training" ? targets.training : targets.rest;
-  const intake = useMemo(() => summarizeDailyIntake(record, activeDayType), [record, activeDayType]);
+  const intake = useMemo(() => summarizeDailyIntake(record), [record]);
 
   const glycogen = useMemo(
     () =>
@@ -189,43 +207,158 @@ export function TodayWorkspace() {
     }));
   }
 
-  function toggleSlot(slotKey: keyof DailyMealRecord["slots"]) {
+  function addFoodToMeal(mealId: string, food: CatalogFoodItem, grams: number) {
+    const nextItem = createMealFoodItem(food, grams);
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
-      slots: {
-        ...prev.slots,
-        [slotKey]: {
-          ...prev.slots[slotKey],
-          checked: !prev.slots[slotKey].checked,
-        },
-      },
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId ? { ...meal, items: [...meal.items, nextItem] } : meal,
+      ),
     }));
   }
 
-  function selectMainPreset(slotKey: "lunch" | "dinner", presetId: string) {
+  function updateFoodGrams(mealId: string, itemId: string, grams: number) {
+    const safeGrams = Number.isFinite(grams) && grams >= 0 ? Math.round(grams * 10) / 10 : 0;
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
-      slots: {
-        ...prev.slots,
-        [slotKey]: {
-          ...prev.slots[slotKey],
-          presetId,
-        },
-      },
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId
+          ? {
+              ...meal,
+              items: meal.items.map((item) => (item.id === itemId ? { ...item, grams: safeGrams } : item)),
+            }
+          : meal,
+      ),
     }));
   }
 
-  function toggleModifier(slotKey: keyof DailyMealRecord["slots"], field: "eatingOutMultiplier" | "hiddenOil15g") {
+  function toggleFoodLock(mealId: string, itemId: string) {
     void upsertDailyRecord(selectedDate, (prev) => ({
       ...prev,
-      slots: {
-        ...prev.slots,
-        [slotKey]: {
-          ...prev.slots[slotKey],
-          [field]: !prev.slots[slotKey][field],
-        },
-      },
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId
+          ? {
+              ...meal,
+              items: meal.items.map((item) => (item.id === itemId ? { ...item, locked: !item.locked } : item)),
+            }
+          : meal,
+      ),
     }));
+  }
+
+  function removeFoodFromMeal(mealId: string, itemId: string) {
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId ? { ...meal, items: meal.items.filter((item) => item.id !== itemId) } : meal,
+      ),
+    }));
+  }
+
+  function toggleMealModifier(mealId: string, field: "eatingOutMultiplier" | "hiddenOil15g") {
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: prev.meals.map((meal) =>
+        meal.id === mealId ? { ...meal, [field]: !meal[field] } : meal,
+      ),
+    }));
+  }
+
+  function addMealSection() {
+    const count = record.meals.length + 1;
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: [
+        ...prev.meals,
+        {
+          id: `meal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: `加餐 ${count - 3}`,
+          ratio: 0.1,
+          eatingOutMultiplier: false,
+          hiddenOil15g: false,
+          items: [],
+        },
+      ],
+    }));
+  }
+
+  function removeMealSection(mealId: string) {
+    if (record.meals.length <= 1) return;
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: prev.meals.filter((meal) => meal.id !== mealId),
+    }));
+  }
+
+  function clearTodayMeals() {
+    setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: createDefaultMealSections(),
+    }));
+    setActionHint("已清空当日分餐，可点击「撤销」恢复。");
+  }
+
+  function runSolveMealGrams() {
+    const totalItems = record.meals.reduce((acc, m) => acc + m.items.length, 0);
+    if (totalItems === 0) {
+      setActionHint("请先在各餐次中添加今天想吃的食物，再点击自动计算克重。");
+      return;
+    }
+    setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
+    const solved = solveMealGrams(record.meals, dayTarget, record.customItems);
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: solved.meals,
+    }));
+
+    const sign = (n: number) => (n >= 0 ? `+${n}` : String(n));
+    setActionHint(
+      solved.solvedCount === 0
+        ? "所有食物均已锁定，未改动克重；如需自动配算请先解锁部分食物。"
+        : `已自动计算 ${solved.solvedCount} 项未锁定食物（保留 ${solved.lockedCount} 项锁定）：与目标偏差 ${sign(solved.delta.kcal)} kcal · P ${sign(solved.delta.proteinG)}g · C ${sign(solved.delta.carbsG)}g · F ${sign(solved.delta.fatG)}g`,
+    );
+  }
+
+  function handleUndoMeals() {
+    if (!undoMeals) return;
+    const snapshot = undoMeals;
+    setUndoMeals(null);
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: snapshot,
+    }));
+    setActionHint("已恢复到计算前的餐食克重。");
+  }
+
+  const latestNonEmptyRecord = useMemo(() => {
+    const dates = Object.keys(engineState.dailyRecords)
+      .filter((d) => d !== selectedDate)
+      .sort((a, b) => b.localeCompare(a));
+    for (const d of dates) {
+      const rec = engineState.dailyRecords[d];
+      if (rec?.meals?.some((m) => m.items.length > 0)) {
+        return rec;
+      }
+    }
+    return null;
+  }, [engineState.dailyRecords, selectedDate]);
+
+  function copyLatestDayMeals() {
+    if (!latestNonEmptyRecord) return;
+    setUndoMeals(record.meals.map((m) => ({ ...m, items: m.items.map((i) => ({ ...i })) })));
+    const clonedMeals: DailyMealSection[] = latestNonEmptyRecord.meals.map((section) => ({
+      ...section,
+      items: section.items.map((item) => ({
+        ...item,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      })),
+    }));
+    void upsertDailyRecord(selectedDate, (prev) => ({
+      ...prev,
+      meals: clonedMeals,
+    }));
+    setActionHint(`已复制 ${latestNonEmptyRecord.date} 的食物搭配到当前日期。`);
   }
 
   function addCustomMeal() {
@@ -267,16 +400,10 @@ export function TodayWorkspace() {
     }));
   }
 
-  const slotConfigs: Array<{
-    key: keyof DailyMealRecord["slots"];
-    title: string;
-    isMain: boolean;
-  }> = [
-    { key: "breakfast", title: "早餐 · 固定模组", isMain: false },
-    { key: "snack", title: activeDayType === "training" ? "加餐 · 训练日随动" : "加餐 · 休息日随动", isMain: false },
-    { key: "lunch", title: "午餐 · 标准正餐", isMain: true },
-    { key: "dinner", title: "晚餐 · 标准正餐", isMain: true },
-  ];
+  const activePickerMeal = useMemo(
+    () => record.meals.find((m) => m.id === pickerMealId) ?? null,
+    [pickerMealId, record.meals],
+  );
 
   const weightNeedsSync = latestLoggedWeight != null && Math.abs(latestLoggedWeight - profile.weightKg) >= 0.05;
 
@@ -590,112 +717,239 @@ export function TodayWorkspace() {
         </div>
       </section>
 
-      {/* 5. Modular Meal Check-In Grid */}
+      {/* 5. Free-Form Daily Meal Builder & Gram Calculator */}
       <section className="lg:col-span-12 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="bento-card flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-base font-bold text-ink">模块化餐卡一键打卡</h2>
-            <p className="text-xs text-muted">勾选即记入当日摄入（{intake.checkedCount}/4 餐已完成），支持外食误差一键修正</p>
+            <h2 className="text-base font-bold text-ink">今日自由配餐与克重计算</h2>
+            <p className="text-xs text-muted">
+              完全由你从食物库自选食材并输入克重（当前 {intake.filledMealCount}/{record.meals.length} 餐 · 共 {intake.itemCount} 项），实时核算宏量与预算
+            </p>
           </div>
-          <div className="text-xs text-muted tabular-nums">
-            加餐已随日型自动切换为：
-            <strong className="ml-1 text-ink">
-              {activeDayType === "training" ? SNACK_PRESETS.training.name : SNACK_PRESETS.rest.name}
-            </strong>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={runSolveMealGrams}
+              className="btn-primary h-9 min-h-9 px-3 text-xs"
+            >
+              <Wand2 size={14} />
+              <span>自动计算克重</span>
+            </button>
+
+            {undoMeals && (
+              <button
+                type="button"
+                onClick={handleUndoMeals}
+                className="btn-secondary h-9 min-h-9 px-3 text-xs"
+              >
+                <Undo2 size={14} />
+                <span>撤销</span>
+              </button>
+            )}
+
+            {latestNonEmptyRecord && (
+              <button
+                type="button"
+                onClick={copyLatestDayMeals}
+                className="btn-secondary h-9 min-h-9 px-3 text-xs"
+              >
+                <Copy size={14} />
+                <span>复制 {latestNonEmptyRecord.date.slice(5)}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={addMealSection}
+              className="btn-secondary h-9 min-h-9 px-3 text-xs"
+            >
+              <Plus size={14} />
+              <span>新增餐次</span>
+            </button>
+
+            {record.meals.some((m) => m.items.length > 0) && (
+              <button
+                type="button"
+                onClick={clearTodayMeals}
+                className="btn-secondary h-9 min-h-9 px-2.5 text-xs text-muted hover:text-guardrail"
+              >
+                清空
+              </button>
+            )}
           </div>
         </div>
 
+        {actionHint && (
+          <div className="rounded-xl border border-carbs/35 bg-carbs/10 px-3.5 py-2 text-xs font-medium text-ink">
+            {actionHint}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {slotConfigs.map(({ key, title, isMain }) => {
-            const slot = record.slots[key];
-            const preset = resolveSlotPreset(key, slot.presetId, activeDayType);
-            const adjusted = applyMealModifiers(preset, slot);
-
+          {record.meals.map((meal) => {
+            const mealTotals = calculateMealSectionMacros(meal);
             return (
-              <article
-                key={key}
-                className={`bento-card flex flex-col justify-between gap-3 transition-colors ${
-                  slot.checked ? "border-fat/45 bg-fat/[0.03]" : ""
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">{title}</p>
-                    <h3 className="mt-0.5 truncate text-base font-bold text-ink">{preset.name}</h3>
-                    <p className="mt-0.5 text-xs text-muted">{preset.subtitle}</p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => toggleSlot(key)}
-                    aria-pressed={slot.checked}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold ${
-                      slot.checked
-                        ? "border-fat bg-fat text-white"
-                        : "border-line bg-panel text-ink hover:bg-raised"
-                    }`}
-                  >
-                    <Check size={14} />
-                    <span>{slot.checked ? "已打卡" : "打卡"}</span>
-                  </button>
-                </div>
-
-                {isMain && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {MAIN_MEAL_PRESETS.map((option) => {
-                      const active = option.id === preset.id;
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          onClick={() => selectMainPreset(key as "lunch" | "dinner", option.id)}
-                          className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                            active
-                              ? "border-ink bg-ink text-surface"
-                              : "border-line bg-panel/70 text-muted hover:text-ink"
-                          }`}
-                        >
-                          {option.name.replace("杂粮饭", "")}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                  <div className="flex items-center gap-2.5 tabular-nums text-xs">
-                    <span className="font-bold text-ink">{adjusted.kcal} kcal</span>
-                    <span className="text-protein">P {adjusted.proteinG}g</span>
-                    <span className="text-carbs">C {adjusted.carbsG}g</span>
-                    <span className="text-fat">F {adjusted.fatG}g</span>
+              <article key={meal.id} className="bento-card flex flex-col justify-between gap-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-bold text-ink">{meal.name}</h3>
+                      <span className="rounded-md bg-panel px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted">
+                        {meal.items.length} 项
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                      <span className="font-bold text-ink">{mealTotals.kcal} kcal</span>
+                      <span className="text-protein">P {mealTotals.proteinG}g</span>
+                      <span className="text-carbs">C {mealTotals.carbsG}g</span>
+                      <span className="text-fat">F {mealTotals.fatG}g</span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => toggleModifier(key, "eatingOutMultiplier")}
-                      aria-pressed={slot.eatingOutMultiplier}
-                      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                        slot.eatingOutMultiplier
-                          ? "border-protein bg-protein/15 text-protein"
-                          : "border-line bg-panel/70 text-muted hover:text-ink"
-                      }`}
+                      onClick={() => setPickerMealId(meal.id)}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl bg-ink px-2.5 text-xs font-semibold text-surface hover:opacity-90"
                     >
-                      外食 ×1.18
+                      <Plus size={13} />
+                      <span>添加食物</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleModifier(key, "hiddenOil15g")}
-                      aria-pressed={slot.hiddenOil15g}
-                      className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                        slot.hiddenOil15g
-                          ? "border-calibration bg-calibration/15 text-calibration"
-                          : "border-line bg-panel/70 text-muted hover:text-ink"
-                      }`}
-                    >
-                      +15g 隐形油
-                    </button>
+                    {record.meals.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`删除餐次 ${meal.name}`}
+                        onClick={() => removeMealSection(meal.id)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-line bg-panel/60 text-muted hover:text-guardrail"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
                   </div>
+                </div>
+
+                {meal.items.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-line bg-panel/30 px-4 py-6 text-center text-xs text-muted">
+                    暂无食物，点击右上角「+ 添加食物」从你的食物库挑选并称重
+                  </div>
+                ) : (
+                  <div className="divide-y divide-line rounded-xl border border-line bg-panel/35">
+                    {meal.items.map((item) => {
+                      const itemMacros = calculateItemMacros(item);
+                      const basisLabel =
+                        WEIGHT_BASIS_LABELS[item.weightBasis as FoodWeightBasis] ?? item.weightBasis;
+                      const stepDelta =
+                        item.category === "坚果" || item.category === "食物配料" || item.category === "补剂"
+                          ? 5
+                          : 10;
+
+                      return (
+                        <div key={item.id} className="space-y-2 px-3 py-2.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-sm font-semibold text-ink">{item.name}</span>
+                                <span className="rounded bg-surface px-1.5 py-0.5 text-[10px] font-medium text-carbs border border-line">
+                                  {basisLabel}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-[11px] tabular-nums text-muted">
+                                <strong className="text-ink">{itemMacros.kcal} kcal</strong> · P {itemMacros.proteinG}g · C{" "}
+                                {itemMacros.carbsG}g · F {itemMacros.fatG}g
+                              </p>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleFoodLock(meal.id, item.id)}
+                                aria-pressed={item.locked}
+                                aria-label={item.locked ? `解锁 ${item.name}` : `锁定 ${item.name}`}
+                                title={item.locked ? "已锁定克重（自动计算时不改）" : "未锁定（自动计算时可调克重）"}
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border ${
+                                  item.locked
+                                    ? "border-protein bg-protein/15 text-protein"
+                                    : "border-line bg-surface text-muted hover:text-ink"
+                                }`}
+                              >
+                                {item.locked ? <Lock size={12} /> : <LockOpen size={12} />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeFoodFromMeal(meal.id, item.id)}
+                                aria-label={`移除 ${item.name}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-surface text-muted hover:text-guardrail"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-muted">
+                              每 100g：{item.kcalPer100g} kcal · P {item.proteinPer100g}
+                            </span>
+                            <div className="inline-flex items-center rounded-lg border border-line bg-surface p-0.5">
+                              <button
+                                type="button"
+                                aria-label={`减少 ${item.name} 克数`}
+                                onClick={() => updateFoodGrams(meal.id, item.id, Math.max(0, item.grams - stepDelta))}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+                              >
+                                <Minus size={12} />
+                              </button>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                aria-label={`${item.name} 克重`}
+                                value={item.grams}
+                                onChange={(e) => updateFoodGrams(meal.id, item.id, Number(e.target.value))}
+                                className="w-14 bg-transparent text-center text-xs font-bold tabular-nums text-ink focus:outline-none"
+                              />
+                              <span className="pr-1 text-[11px] text-muted">g</span>
+                              <button
+                                type="button"
+                                aria-label={`增加 ${item.name} 克数`}
+                                onClick={() => updateFoodGrams(meal.id, item.id, item.grams + stepDelta)}
+                                className="inline-flex h-6 w-6 items-center justify-center rounded text-muted hover:bg-panel hover:text-ink"
+                              >
+                                <Plus size={12} />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-line pt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => toggleMealModifier(meal.id, "eatingOutMultiplier")}
+                    aria-pressed={meal.eatingOutMultiplier}
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                      meal.eatingOutMultiplier
+                        ? "border-protein bg-protein/15 text-protein"
+                        : "border-line bg-panel/70 text-muted hover:text-ink"
+                    }`}
+                  >
+                    外食 ×1.18
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleMealModifier(meal.id, "hiddenOil15g")}
+                    aria-pressed={meal.hiddenOil15g}
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
+                      meal.hiddenOil15g
+                        ? "border-calibration bg-calibration/15 text-calibration"
+                        : "border-line bg-panel/70 text-muted hover:text-ink"
+                    }`}
+                  >
+                    +15g 隐形油
+                  </button>
                 </div>
               </article>
             );
@@ -707,9 +961,9 @@ export function TodayWorkspace() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Flame size={15} className="text-protein" />
-              <h3 className="text-sm font-bold text-ink">临时加餐 / 自由补录</h3>
+              <h3 className="text-sm font-bold text-ink">临时加餐 / 免入库自由补录</h3>
             </div>
-            <span className="text-xs text-muted">仅填名称和热量即可，无需录入调料或绿叶菜</span>
+            <span className="text-xs text-muted">偶发外食或饮品可直接填名称和热量，不污染食物库</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-6">
@@ -810,6 +1064,16 @@ export function TodayWorkspace() {
 
       <MealPrepDrawer open={prepDrawerOpen} onClose={() => setPrepDrawerOpen(false)} />
       <FoodAuditDrawer open={auditDrawerOpen} onClose={() => setAuditDrawerOpen(false)} />
+      <FoodPickerModal
+        open={activePickerMeal != null}
+        mealName={activePickerMeal?.name ?? "餐次"}
+        onClose={() => setPickerMealId(null)}
+        onAddFood={(food, grams) => {
+          if (activePickerMeal) {
+            addFoodToMeal(activePickerMeal.id, food, grams);
+          }
+        }}
+      />
     </div>
   );
 }

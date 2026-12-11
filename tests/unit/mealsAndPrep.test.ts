@@ -1,33 +1,68 @@
 import { describe, expect, it } from "vitest";
+import { GLOBAL_CORE_FOODS } from "@/domain/globalFoods";
 import { calculateMealPrepSplit } from "@/domain/mealPrep";
 import {
-  BREAKFAST_PRESET,
-  MAIN_MEAL_PRESETS,
-  SNACK_PRESETS,
   applyMealModifiers,
   createDefaultDailyMealRecord,
+  createMealFoodItem,
+  solveMealGrams,
   summarizeDailyIntake,
 } from "@/domain/meals";
 
-describe("modular meal presets and meal-prep splitter", () => {
-  it("sums all 4 checked preset meals to 2100 kcal on training days and 1980 kcal on rest days", () => {
-    expect(BREAKFAST_PRESET.kcal).toBe(480);
-    expect(SNACK_PRESETS.training.kcal).toBe(380);
-    expect(SNACK_PRESETS.rest.kcal).toBe(260);
-    expect(MAIN_MEAL_PRESETS.every((m) => m.kcal === 620)).toBe(true);
-
+describe("free-form daily meals, gram solver, and meal-prep splitter", () => {
+  it("starts each day empty with zero preset foods and computes macros from user-picked items", () => {
     const record = createDefaultDailyMealRecord("2026-12-11");
-    record.slots.breakfast.checked = true;
-    record.slots.snack.checked = true;
-    record.slots.lunch.checked = true;
-    record.slots.dinner.checked = true;
+    expect(record.meals).toHaveLength(4);
+    expect(record.meals.every((m) => m.items.length === 0)).toBe(true);
 
-    const trainingSum = summarizeDailyIntake(record, "training");
-    expect(trainingSum.kcal).toBe(2100);
-    expect(trainingSum.checkedCount).toBe(4);
+    const emptySum = summarizeDailyIntake(record);
+    expect(emptySum.kcal).toBe(0);
+    expect(emptySum.itemCount).toBe(0);
+    expect(emptySum.filledMealCount).toBe(0);
 
-    const restSum = summarizeDailyIntake(record, "rest");
-    expect(restSum.kcal).toBe(1980);
+    const rice = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-rice-white-raw")!;
+    const chicken = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-chicken-breast-raw")!;
+
+    record.meals[1].items.push(createMealFoodItem(rice, 150));
+    record.meals[1].items.push(createMealFoodItem(chicken, 200));
+
+    const filledSum = summarizeDailyIntake(record);
+    // rice 150g = 519 kcal (P 11.55, C 116.1, F 0.9); chicken 200g = 232 kcal (P 47, C 1.2, F 4.4)
+    expect(filledSum.kcal).toBe(751);
+    expect(filledSum.proteinG).toBe(59);
+    expect(filledSum.carbsG).toBe(117);
+    expect(filledSum.fatG).toBe(5);
+    expect(filledSum.itemCount).toBe(2);
+    expect(filledSum.filledMealCount).toBe(1);
+  });
+
+  it("solves unlocked food grams to hit daily targets while preserving locked items", () => {
+    const record = createDefaultDailyMealRecord("2026-12-11");
+    const oats = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-oats-raw")!;
+    const egg = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-egg-whole-raw")!;
+    const rice = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-rice-white-raw")!;
+    const chicken = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-chicken-breast-raw")!;
+    const broccoli = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-broccoli-raw")!;
+    const oil = GLOBAL_CORE_FOODS.find((f) => f.id === "cn-cooking-oil-rte")!;
+
+    const lockedOil = { ...createMealFoodItem(oil, 15), locked: true };
+    record.meals[0].items.push(createMealFoodItem(oats, 60));
+    record.meals[0].items.push(createMealFoodItem(egg, 120));
+    record.meals[1].items.push(createMealFoodItem(rice, 120));
+    record.meals[1].items.push(createMealFoodItem(chicken, 150));
+    record.meals[1].items.push(createMealFoodItem(broccoli, 200));
+    record.meals[1].items.push(lockedOil);
+
+    const target = { kcal: 2000, proteinG: 165, carbsG: 225, fatG: 50 };
+    const solved = solveMealGrams(record.meals, target, record.customItems);
+
+    expect(solved.solvedCount).toBe(5);
+    expect(solved.lockedCount).toBe(1);
+    const oilAfter = solved.meals[1].items.find((i) => i.id === lockedOil.id)!;
+    expect(oilAfter.grams).toBe(15);
+
+    expect(Math.abs(solved.delta.kcal)).toBeLessThanOrEqual(45);
+    expect(Math.abs(solved.delta.proteinG)).toBeLessThanOrEqual(5);
   });
 
   it("applies eating-out x1.18 and +15g hidden cooking oil modifiers cleanly", () => {

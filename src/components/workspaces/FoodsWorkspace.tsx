@@ -12,6 +12,7 @@ import {
   type CatalogFoodItem,
   type FoodWeightBasis,
 } from "@/domain/globalFoods";
+import { createMealFoodItem } from "@/domain/meals";
 
 type CatalogTab = "personal" | "global";
 
@@ -32,6 +33,7 @@ export function FoodsWorkspace() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("全部");
   const [quickLogGrams, setQuickLogGrams] = useState<Record<string, string>>({});
+  const [targetMealId, setTargetMealId] = useState<string>("lunch");
   const [loggedHint, setLoggedHint] = useState<string | null>(null);
 
   const auditByFoodId = useMemo(
@@ -59,30 +61,26 @@ export function FoodsWorkspace() {
   function quickLogToToday(food: CatalogFoodItem) {
     const grams = Number(quickLogGrams[food.id] ?? "100");
     if (!Number.isFinite(grams) || grams <= 0) return;
-    const ratio = grams / 100;
-    const kcal = Math.round(food.kcalPer100g * ratio);
-    const proteinG = Math.round(food.proteinPer100g * ratio);
-    const carbsG = Math.round(food.carbsPer100g * ratio);
-    const fatG = Math.round(food.fatPer100g * ratio);
+    const kcal = Math.round((food.kcalPer100g * grams) / 100);
+    const mealItem = createMealFoodItem(food, grams);
+    const mealLabel =
+      targetMealId === "breakfast"
+        ? "早餐"
+        : targetMealId === "snack"
+          ? "加餐"
+          : targetMealId === "dinner"
+            ? "晚餐"
+            : "午餐";
 
-    void upsertDailyRecord(today, (prev) => ({
-      ...prev,
-      customItems: [
-        ...prev.customItems,
-        {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: `${food.name} (${grams}g)`,
-          kcal,
-          proteinG,
-          carbsG,
-          fatG,
-          eatingOutMultiplier: false,
-          hiddenOil15g: false,
-        },
-      ],
-    }));
+    void upsertDailyRecord(today, (prev) => {
+      const hasTarget = prev.meals.some((m) => m.id === targetMealId);
+      const nextMeals = hasTarget
+        ? prev.meals.map((m) => (m.id === targetMealId ? { ...m, items: [...m.items, mealItem] } : m))
+        : prev.meals.map((m, idx) => (idx === 0 ? { ...m, items: [...m.items, mealItem] } : m));
+      return { ...prev, meals: nextMeals };
+    });
 
-    setLoggedHint(`已将 ${food.name} ${grams}g（${kcal} kcal）记入今日摄入`);
+    setLoggedHint(`已将 ${food.name} ${grams}g（${kcal} kcal）加入今日「${mealLabel}」`);
   }
 
   return (
@@ -172,6 +170,18 @@ export function FoodsWorkspace() {
                   {cat}
                 </option>
               ))}
+            </select>
+
+            <select
+              aria-label="记入今日目标餐次"
+              value={targetMealId}
+              onChange={(e) => setTargetMealId(e.target.value)}
+              className="field w-28 text-xs"
+            >
+              <option value="breakfast">加入早餐</option>
+              <option value="lunch">加入午餐</option>
+              <option value="snack">加入加餐</option>
+              <option value="dinner">加入晚餐</option>
             </select>
           </div>
         </div>

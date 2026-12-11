@@ -12,7 +12,8 @@ const config = [
       "node_modules/**",
       "dist/**",
       "out/**",
-      "next-env.d.ts"
+      "next-env.d.ts",
+      "public/manual/**"
     ]
   },
   {

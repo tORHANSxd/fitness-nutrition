@@ -1,0 +1,25 @@
+{
+  "name": "tORHANS 七天四练训练手册",
+  "short_name": "训练手册",
+  "description": "tORHANS 七天四练重点肌群版手机训练手册与离线打卡工具",
+  "start_url": "/manual/index.html",
+  "scope": "/manual",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F4F3",
+  "theme_color": "#0E6B5C",
+  "icons": [
+    {
+      "src": "/manual/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/manual/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

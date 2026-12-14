@@ -1,4 +1,4 @@
-const CACHE_NAME = "torhans-manual-20261214-fresharms1";
+const CACHE_NAME = "torhans-manual-20261214-fresharms2";
 const PRECACHE_URLS = [
   "/manual/index.html",
   "/manual/manifest.webmanifest",

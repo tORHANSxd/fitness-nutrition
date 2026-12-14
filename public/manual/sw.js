@@ -1,7 +1,6 @@
-const CACHE_NAME = "torhans-manual-20261211-v1";
+const CACHE_NAME = "torhans-manual-20261214-weekly2";
 const PRECACHE_URLS = [
   "/manual/index.html",
-  "/manual",
   "/manual/manifest.webmanifest",
   "/manual/apple-touch-icon.png",
   "/manual/icon-192.png",
@@ -41,30 +40,14 @@ self.addEventListener("fetch", (event) => {
 
   const isDoc = url.pathname === "/manual" || url.pathname === "/manual/" || url.pathname === "/manual/index.html";
 
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      const cached = await cache.match(isDoc ? "/manual/index.html" : request);
-      const networkPromise = fetch(request)
-        .then((res) => {
-          if (res && res.ok) {
-            cache.put(isDoc ? "/manual/index.html" : request, res.clone());
-          }
-          return res;
-        })
-        .catch(() => null);
-
-      if (cached) {
-        event.waitUntil(networkPromise);
-        return cached;
-      }
-
-      const fresh = await networkPromise;
-      if (fresh) return fresh;
-      if (isDoc) {
-        const fallback = await cache.match("/manual/index.html");
-        if (fallback) return fallback;
-      }
-      return Response.error();
-    })
-  );
+  if (!isDoc && !PRECACHE_URLS.includes(url.pathname)) return;
+  const cacheKey = isDoc ? "/manual/index.html" : request;
+  const cache = caches.open(CACHE_NAME);
+  const fresh = fetch(request).catch(() => null);
+  event.waitUntil(Promise.all([cache, fresh]).then(([store, response]) => {
+    if (response && response.ok) return store.put(cacheKey, response.clone());
+  }).catch(() => {}));
+  event.respondWith(cache.then(async (store) =>
+    (await store.match(cacheKey)) || (await fresh) || Response.error()
+  ));
 });
